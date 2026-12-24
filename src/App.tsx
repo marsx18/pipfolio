@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   LayoutDashboard, BookOpenCheck, BarChart3, Library, Calculator,
   Plus, Download, LogOut, Menu, X, TrendingUp, TrendingDown,
-  BarChart2, PieChart, Search, Image as ImageIcon, ShieldAlert
+  BarChart2, PieChart, Search, Image as ImageIcon, ShieldAlert, Upload
 } from 'lucide-react';
 import {
   ResponsiveContainer, AreaChart, Area, BarChart, Bar, XAxis, YAxis,
@@ -10,6 +10,7 @@ import {
 } from 'recharts';
 import { supabase, isSupabaseConfigured } from './lib/supabase';
 import { DEFAULT_NOTES, CHECKLIST_ITEMS } from './data/defaultNotes';
+import { decodeMT5File, parseMT5Report, type ParsedMT5Day } from './utils/mt5Parser';
 import type { Currency, NoteLang, SessionType, TradingDay, TradingNote, UserSettings } from './types';
 
 const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
@@ -100,6 +101,17 @@ export default function App() {
   const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [signupName, setSignupName] = useState('');
+  const [profileModal, setProfileModal] = useState(false);
+  const [editProfileName, setEditProfileName] = useState('');
+  const [mt5Modal, setMt5Modal] = useState(false);
+  const [mt5Unit, setMt5Unit] = useState<Currency>('USC');
+  const [mt5Offset, setMt5Offset] = useState(5);
+  const [mt5FileName, setMt5FileName] = useState('');
+  const [mt5RawText, setMt5RawText] = useState('');
+  const [mt5Parsed, setMt5Parsed] = useState<ParsedMT5Day[]>([]);
+  const [mt5Err, setMt5Err] = useState('');
+  const [mt5Importing, setMt5Importing] = useState(false);
   const [authMsg, setAuthMsg] = useState('');
   const [authErr, setAuthErr] = useState('');
 
@@ -213,10 +225,92 @@ export default function App() {
       const { error } = await supabase.auth.signInWithPassword({ email, password });
       if (error) setAuthErr(error.message);
     } else {
-      const { error } = await supabase.auth.signUp({ email, password });
+      const cleanName = signupName.trim();
+      const { error } = await supabase.auth.signUp({
+        email,
+        password,
+        options: { data: { display_name: cleanName } },
+      });
       if (error) setAuthErr(error.message);
       else setAuthMsg('Account created! If email confirmation is enabled, check your inbox, otherwise switch to Sign In.');
     }
+  }
+
+  async function saveProfileName(e: React.FormEvent) {
+    e.preventDefault();
+    const clean = editProfileName.trim();
+    if (!clean) return;
+    const { data, error } = await supabase.auth.updateUser({ data: { display_name: clean } });
+    if (error) { notify(error.message); return; }
+    if (data.user && session) {
+      setSession({ ...session, user: data.user });
+    }
+    setProfileModal(false);
+    notify('Profile name updated!');
+  }
+
+  function runMt5Parse(text: string, fName: string, unit: Currency, offset: number) {
+    setMt5Err('');
+    const days = parseMT5Report(text, fName, unit, offset);
+    setMt5Parsed(days);
+    if (!days.length) {
+      setMt5Err('No closed buy/sell trades found. Export your MT5 History Report as HTML or CSV and try again.');
+    }
+  }
+
+  async function handleMt5File(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const buf = await file.arrayBuffer();
+    const text = decodeMT5File(buf);
+    setMt5FileName(file.name);
+    setMt5RawText(text);
+    runMt5Parse(text, file.name, mt5Unit, mt5Offset);
+    e.target.value = '';
+  }
+
+  async function commitMt5Import() {
+    if (!session?.user?.id || !mt5Parsed.length) return;
+    setMt5Importing(true);
+    setMt5Err('');
+    let added = 0;
+    let updated = 0;
+    for (const day of mt5Parsed) {
+      const existing = entries.find(x => x.trade_date === day.trade_date);
+      const payload = {
+        user_id: session.user.id,
+        trade_date: day.trade_date,
+        instrument: day.instrument,
+        net_pnl_usc: day.net_pnl_usc,
+        winning_trades: day.winning_trades,
+        losing_trades: day.losing_trades,
+        breakeven_trades: day.breakeven_trades,
+        trading_session: day.trading_session,
+        margin_call: false,
+        strategy: existing?.strategy || '',
+        psychology: existing?.psychology || 'Calm & Disciplined',
+        mistakes: existing?.mistakes || '',
+        lessons: existing?.lessons || '',
+        notes: existing?.notes || `Imported from MT5 (${day.trades_count} trade${day.trades_count === 1 ? '' : 's'})`,
+        updated_at: new Date().toISOString(),
+      };
+      if (existing && !settings.allow_multi_session) {
+        const { error } = await supabase.from('trading_days').update(payload).eq('id', existing.id);
+        if (error) { setMt5Err(error.message); setMt5Importing(false); return; }
+        updated++;
+      } else {
+        const { error } = await supabase.from('trading_days').insert(payload);
+        if (error) { setMt5Err(error.message); setMt5Importing(false); return; }
+        added++;
+      }
+    }
+    await loadUserData(session.user.id);
+    setMt5Importing(false);
+    setMt5Modal(false);
+    setMt5Parsed([]);
+    setMt5RawText('');
+    setMt5FileName('');
+    notify(`MT5 import done: ${added} added, ${updated} updated!`);
   }
 
   const allNotes = useMemo<TradingNote[]>(() => {
@@ -428,13 +522,19 @@ VITE_SUPABASE_ANON_KEY=YOUR_ANON_PUBLIC_KEY`}</pre>
         <div className="w-full max-w-md rounded-2xl border border-navyLine bg-navyCard p-6 sm:p-8 shadow-2xl space-y-5">
           <div>
             <h1 className="text-2xl font-bold text-white tracking-tight">Pip<span className="text-mint">folio</span></h1>
-            <p className="text-sm text-slate-400 mt-1">Sign in to sync your XAUUSD trades &amp; notes securely.</p>
+            <p className="text-sm text-slate-400 mt-1">Sign in to sync your trades &amp; notes securely.</p>
           </div>
           <div className="grid grid-cols-2 rounded-lg bg-navyBg p-1 border border-navyLine">
             <button type="button" onClick={() => setAuthMode('login')} className={`rounded-md py-1.5 text-sm font-medium transition ${authMode === 'login' ? 'bg-mint text-navySidebar font-semibold' : 'text-slate-400'}`}>Sign In</button>
             <button type="button" onClick={() => setAuthMode('signup')} className={`rounded-md py-1.5 text-sm font-medium transition ${authMode === 'signup' ? 'bg-mint text-navySidebar font-semibold' : 'text-slate-400'}`}>Create Account</button>
           </div>
           <form onSubmit={handleAuth} className="space-y-3.5">
+            {authMode === 'signup' && (
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Name</label>
+                <input type="text" required value={signupName} onChange={e => setSignupName(e.target.value)} className="w-full rounded-lg border border-navyLine bg-navyBg px-3 py-2 text-sm text-white focus:border-mint focus:outline-none" placeholder="e.g. Ammar" />
+              </div>
+            )}
             <div>
               <label className="block text-xs text-slate-400 mb-1">Email</label>
               <input type="email" required value={email} onChange={e => setEmail(e.target.value)} className="w-full rounded-lg border border-navyLine bg-navyBg px-3 py-2 text-sm text-white focus:border-mint focus:outline-none" placeholder="you@example.com" />
@@ -563,12 +663,30 @@ VITE_SUPABASE_ANON_KEY=YOUR_ANON_PUBLIC_KEY`}</pre>
             <span className="rounded-md border border-mint/30 bg-mint/10 px-2 py-0.5 text-[10.5px] font-semibold text-mint">{cur}</span>
           </div>
           <div className="flex items-center gap-2">
+            <button onClick={() => { setMt5Unit(cur); setMt5Err(''); setMt5Modal(true); }} className="flex items-center gap-1.5 rounded-lg border border-navyLine bg-navyCard px-2.5 sm:px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-navyHover">
+              <Upload className="h-3.5 w-3.5 text-mint" /> <span className="hidden sm:inline">Import MT5</span><span className="sm:hidden">MT5</span>
+            </button>
             <button onClick={exportJson} className="hidden sm:flex items-center gap-1.5 rounded-lg border border-navyLine bg-navyCard px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-navyHover">
               <Download className="h-3.5 w-3.5" /> Export
             </button>
             <button onClick={() => openNewEntry()} className="flex items-center gap-1.5 rounded-lg bg-mint px-3 py-1.5 text-xs sm:text-sm font-semibold text-navySidebar hover:bg-mintDark">
               <Plus className="h-4 w-4" /> Log Day
             </button>
+            {(() => {
+              const rawName = (session?.user?.user_metadata?.display_name || '').trim() || (session?.user?.email || 'U').split('@')[0];
+              const parts = rawName.split(/\s+/).filter(Boolean);
+              const initials = parts.length >= 2 ? (parts[0][0] + parts[1][0]).toUpperCase() : rawName.slice(0, 2).toUpperCase();
+              return (
+                <button
+                  onClick={() => { setEditProfileName(rawName); setProfileModal(true); }}
+                  title="Edit profile name"
+                  className="ml-1 flex items-center gap-2 rounded-lg border border-transparent hover:border-navyLine hover:bg-navyCard px-2 py-1 transition"
+                >
+                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-mint/15 border border-mint/40 text-[11px] font-bold text-mint">{initials}</span>
+                  <span className="hidden md:inline text-sm font-medium text-slate-100">{rawName}</span>
+                </button>
+              );
+            })()}
           </div>
         </header>
 
@@ -999,6 +1117,119 @@ VITE_SUPABASE_ANON_KEY=YOUR_ANON_PUBLIC_KEY`}</pre>
               <button type="submit" className="rounded-lg bg-mint px-5 py-2 text-sm font-semibold text-navySidebar">Save Note</button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* PROFILE NAME MODAL */}
+      {profileModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+          <form onSubmit={saveProfileName} className="w-full max-w-sm rounded-2xl border border-navyLine bg-navyCard p-5 space-y-4">
+            <div className="flex justify-between items-center border-b border-navyLine pb-3">
+              <h3 className="font-bold text-white">Profile Name</h3>
+              <button type="button" onClick={() => setProfileModal(false)}><X className="h-5 w-5 text-slate-400" /></button>
+            </div>
+            <div>
+              <label className="text-xs text-slate-400">Display Name</label>
+              <input required value={editProfileName} onChange={e => setEditProfileName(e.target.value)} placeholder="e.g. Ammar" className="w-full mt-1 rounded-lg border border-navyLine bg-navyBg px-3 py-2 text-sm text-white focus:border-mint focus:outline-none" />
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-navyLine">
+              <button type="button" onClick={() => setProfileModal(false)} className="rounded-lg border border-navyLine px-4 py-2 text-sm">Cancel</button>
+              <button type="submit" className="rounded-lg bg-mint px-5 py-2 text-sm font-semibold text-navySidebar">Save</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* MT5 IMPORT MODAL */}
+      {mt5Modal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+          <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-navyLine bg-navyCard p-5 space-y-4">
+            <div className="flex justify-between items-center border-b border-navyLine pb-3">
+              <div>
+                <h3 className="font-bold text-white">Import MT5 Report</h3>
+                <p className="text-xs text-slate-400 mt-0.5">In MT5 Desktop: History tab → Right-click → Report → HTML (or CSV)</p>
+              </div>
+              <button type="button" onClick={() => setMt5Modal(false)}><X className="h-5 w-5 text-slate-400" /></button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Report Profit Unit</label>
+                <div className="grid grid-cols-2 rounded-lg bg-navyBg p-1 border border-navyLine">
+                  {(['USC', 'USD'] as Currency[]).map(u => (
+                    <button key={u} type="button" onClick={() => {
+                      setMt5Unit(u);
+                      if (mt5RawText) runMt5Parse(mt5RawText, mt5FileName, u, mt5Offset);
+                    }} className={`rounded-md py-1.5 text-xs font-semibold transition ${mt5Unit === u ? 'bg-mint text-navySidebar' : 'text-slate-400'}`}>
+                      {u === 'USC' ? 'USC (Cent)' : 'USD (×100)'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">MT5 Server → Malaysia Time (MYT)</label>
+                <select value={mt5Offset} onChange={e => {
+                  const val = Number(e.target.value);
+                  setMt5Offset(val);
+                  if (mt5RawText) runMt5Parse(mt5RawText, mt5FileName, mt5Unit, val);
+                }} className="w-full rounded-lg border border-navyLine bg-navyBg px-3 py-2 text-xs sm:text-sm text-white">
+                  <option value={5}>+5 hrs (Server GMT+3 → MYT)</option>
+                  <option value={6}>+6 hrs (Server GMT+2 → MYT)</option>
+                  <option value={8}>+8 hrs (Server UTC/GMT+0 → MYT)</option>
+                  <option value={0}>0 hrs (Already MYT)</option>
+                </select>
+              </div>
+            </div>
+
+            <label className="flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-navyLine hover:border-mint/60 bg-navyBg/60 py-6 px-4 cursor-pointer transition">
+              <Upload className="h-6 w-6 text-mint" />
+              <span className="text-sm font-medium text-slate-200">{mt5FileName || 'Click to choose your MT5 Report (.html, .htm, .csv)'}</span>
+              <span className="text-xs text-slate-500">Closed buy/sell trades are grouped by day automatically</span>
+              <input type="file" accept=".html,.htm,.csv,.txt" onChange={handleMt5File} className="hidden" />
+            </label>
+
+            {mt5Err && <div className="rounded-lg border border-loss/40 bg-loss/10 px-3 py-2 text-xs text-red-200 flex items-center gap-2"><ShieldAlert className="h-4 w-4 shrink-0" />{mt5Err}</div>}
+
+            {mt5Parsed.length > 0 && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs text-slate-300">
+                  <span>Detected <strong className="text-mint">{mt5Parsed.length}</strong> trading day{mt5Parsed.length === 1 ? '' : 's'}</span>
+                  <span className="text-slate-400">{settings.allow_multi_session ? 'Adds new entries' : 'Updates matching dates'}</span>
+                </div>
+                <div className="overflow-x-auto rounded-lg border border-navyLine">
+                  <table className="w-full text-xs">
+                    <thead className="bg-navyBg text-slate-400">
+                      <tr>
+                        <th className="text-left px-3 py-2">Date</th>
+                        <th className="text-left px-3 py-2">Symbol</th>
+                        <th className="text-left px-3 py-2">Session</th>
+                        <th className="text-center px-3 py-2">W/L/BE</th>
+                        <th className="text-right px-3 py-2">Net P/L ({cur})</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-navyLine/70">
+                      {mt5Parsed.map(d => (
+                        <tr key={d.trade_date} className="text-slate-200">
+                          <td className="px-3 py-2 font-medium">{d.trade_date}</td>
+                          <td className="px-3 py-2">{d.instrument}</td>
+                          <td className="px-3 py-2">{d.trading_session}</td>
+                          <td className="px-3 py-2 text-center tabular">{d.winning_trades}/{d.losing_trades}/{d.breakeven_trades}</td>
+                          <td className={`px-3 py-2 text-right font-semibold tabular ${d.net_pnl_usc >= 0 ? 'text-profit' : 'text-loss'}`}>{fmtMoney(d.net_pnl_usc, cur)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-navyLine">
+              <button type="button" onClick={() => setMt5Modal(false)} className="rounded-lg border border-navyLine px-4 py-2 text-sm">Cancel</button>
+              <button type="button" disabled={!mt5Parsed.length || mt5Importing} onClick={commitMt5Import} className="rounded-lg bg-mint px-5 py-2 text-sm font-semibold text-navySidebar disabled:opacity-40">
+                {mt5Importing ? 'Importing...' : `Import ${mt5Parsed.length || ''} Day${mt5Parsed.length === 1 ? '' : 's'}`}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
