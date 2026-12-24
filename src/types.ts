@@ -35,6 +35,7 @@ export interface TradingNote {
   body_bm?: string;
   charts?: NoteChart[];
   updated_at?: string;
+  updated?: string;
   isDefault?: boolean;
 }
 
