@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   LayoutDashboard, BookOpenCheck, BarChart3, Library, Calculator,
   Plus, Download, LogOut, Menu, X, TrendingUp, TrendingDown,
@@ -135,6 +135,8 @@ export default function App() {
   const [noteCat, setNoteCat] = useState('All');
   const [noteSearch, setNoteSearch] = useState('');
   const [selectedNoteId, setSelectedNoteId] = useState<string>('n5');
+  const noteReaderRef = useRef<HTMLDivElement>(null);
+  const noteListRef = useRef<HTMLDivElement>(null);
 
   const [entryModal, setEntryModal] = useState(false);
   const [editingEntry, setEditingEntry] = useState<TradingDay | null>(null);
@@ -985,9 +987,14 @@ VITE_SUPABASE_ANON_KEY=YOUR_ANON_PUBLIC_KEY`}</pre>
                 ))}
               </div>
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-                <div className="lg:col-span-4 space-y-2 max-h-[760px] overflow-y-auto pr-1">
+                <div ref={noteListRef} className="lg:col-span-4 space-y-2 lg:max-h-[760px] lg:overflow-y-auto pr-1 scroll-mt-20">
                   {filteredNotes.map(n => (
-                    <button key={n.id} onClick={() => setSelectedNoteId(n.id)} className={`w-full text-left rounded-xl border p-3 transition ${activeNote?.id === n.id ? 'border-mint bg-mint/10' : 'border-navyLine bg-navyCard hover:bg-navyHover'}`}>
+                    <button key={n.id} onClick={() => {
+                      setSelectedNoteId(n.id);
+                      if (window.innerWidth < 1024) {
+                        setTimeout(() => noteReaderRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 40);
+                      }
+                    }} className={`w-full text-left rounded-xl border p-3 transition ${activeNote?.id === n.id ? 'border-mint bg-mint/10' : 'border-navyLine bg-navyCard hover:bg-navyHover'}`}>
                       <div className="flex items-center justify-between mb-1">
                         <span className="rounded bg-navyBg px-1.5 py-0.5 text-[10px] font-medium text-mint">{n.category}</span>
                         {n.charts && n.charts.length > 0 && <span className="flex items-center gap-1 text-[10px] text-slate-400"><ImageIcon className="h-3 w-3 text-mint" />{n.charts.length}</span>}
@@ -996,9 +1003,16 @@ VITE_SUPABASE_ANON_KEY=YOUR_ANON_PUBLIC_KEY`}</pre>
                     </button>
                   ))}
                 </div>
-                <div className="lg:col-span-8 rounded-2xl border border-navyLine bg-navyCard p-5 sm:p-6">
+                <div ref={noteReaderRef} className="lg:col-span-8 rounded-2xl border border-navyLine bg-navyCard p-5 sm:p-6 scroll-mt-20">
                   {activeNote ? (
                     <>
+                      <button
+                        type="button"
+                        onClick={() => noteListRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                        className="lg:hidden mb-3 inline-flex items-center gap-1 rounded-lg border border-navyLine bg-navyBg px-2.5 py-1 text-xs font-medium text-mint hover:border-mint"
+                      >
+                        ↑ Back to notes
+                      </button>
                       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-navyLine pb-3.5 mb-4">
                         <div>
                           <span className="rounded-md bg-mint/15 border border-mint/30 px-2 py-0.5 text-[11px] font-semibold text-mint">{activeNote.category}</span>
