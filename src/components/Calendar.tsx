@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { Currency, TradingDay } from '../types';
-import { MONTHS, fmtCompactPnl, fmtMoney, getLocalIsoDate, type DashboardStats } from './shared';
+import { MONTHS, fmtMoney, getLocalIsoDate, type DashboardStats } from './shared';
 
 interface CalendarProps {
   selectedMonth: number;
@@ -104,13 +104,18 @@ export default function Calendar({
         </div>
         <div className="grid grid-cols-7 gap-[3px] sm:gap-1.5">
           {Array.from({ length: firstDay }).map((_, i) => (
-            <div key={`e-${i}`} className="h-14 sm:h-20 rounded-lg bg-navyBg/35 border border-navyLine/30" />
+            <div key={`e-${i}`} className="h-16 sm:h-20 rounded-lg bg-navyBg/35 border border-navyLine/30" />
           ))}
           {Array.from({ length: daysInMonth }).map((_, idx) => {
             const d = idx + 1;
             const iso = `${selectedYear}-${String(selectedMonth + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
             const info = byDate[iso];
             const isToday = iso === todayIso;
+            const pnlText = info ? fmtMoney(info.pnl, cur) : '';
+            const pnlUnit = cur === 'USC' ? 'USC' : '';
+            const pnlMain = cur === 'USC' ? pnlText.replace(/ USC$/, '') : pnlText;
+            const pnlMobileSize = pnlMain.length <= 6 ? 'text-[10px]' : pnlMain.length <= 8 ? 'text-[9px]' : 'text-[8px]';
+            const pnlDesktopSize = pnlMain.length <= 6 ? 'sm:text-[13px]' : pnlMain.length <= 8 ? 'sm:text-[12px]' : 'sm:text-[10.5px]';
             const cls = !info
               ? 'bg-navyBg/80 border-navyLine/80 text-slate-400'
               : info.mc
@@ -134,7 +139,7 @@ export default function Calendar({
                   if (existing && !allowMultiSession) openEditEntry(existing);
                   else openNewEntry(iso);
                 }}
-                className={`h-14 sm:h-20 rounded-lg border px-0.5 py-1 sm:p-1.5 flex flex-col justify-between items-start text-left overflow-hidden hover:border-mint transition ${cls} ${isToday ? 'ring-1 ring-mint/80' : ''}`}
+                className={`h-16 sm:h-20 rounded-lg border px-0.5 py-1.5 sm:p-1.5 flex flex-col justify-between items-start text-left overflow-hidden hover:border-mint transition ${cls} ${isToday ? 'ring-1 ring-mint/80' : ''}`}
               >
                 <div className="w-full flex items-center justify-between gap-0.5 px-0.5 sm:px-0">
                   <span className={`text-[10px] sm:text-[11px] font-semibold leading-none ${isToday ? 'text-mint' : ''}`}>{d}</span>
@@ -146,11 +151,21 @@ export default function Calendar({
                   )}
                 </div>
                 {info ? (
-                  <div className="w-full min-w-0">
-                    <div className="sm:hidden text-[9px] font-bold tabular tracking-tighter leading-tight text-center truncate">{fmtCompactPnl(info.pnl, cur)}</div>
-                    <div className="hidden sm:block text-[11px] font-bold tabular leading-tight truncate">{fmtCompactPnl(info.pnl, cur)}</div>
+                  <div className="w-full min-w-0 flex flex-col items-center">
+                    <div className="sm:hidden flex flex-col items-center justify-center w-full leading-none">
+                      <span className={`${pnlMobileSize} font-bold tabular tracking-tight whitespace-nowrap`}>{pnlMain}</span>
+                      {pnlUnit && (
+                        <span className="mt-0.5 text-[7.5px] font-semibold uppercase tracking-wider opacity-75 leading-none">{pnlUnit}</span>
+                      )}
+                    </div>
+                    <div className="hidden sm:flex items-baseline justify-center gap-1 w-full min-w-0">
+                      <span className={`${pnlDesktopSize} font-bold tabular tracking-tight leading-none whitespace-nowrap`}>{pnlMain}</span>
+                      {pnlUnit && (
+                        <span className="text-[8.5px] font-semibold uppercase tracking-wide opacity-75 leading-none">{pnlUnit}</span>
+                      )}
+                    </div>
                     {info.trades > 0 && (
-                      <div className="hidden sm:block text-[10px] text-slate-400 tabular mt-0.5 truncate">{info.trades}t</div>
+                      <div className="hidden sm:block text-[10px] text-slate-400/90 tabular leading-none mt-1 whitespace-nowrap">{info.trades}t</div>
                     )}
                   </div>
                 ) : (
@@ -160,7 +175,7 @@ export default function Calendar({
             );
           })}
           {Array.from({ length: trailingDays }).map((_, i) => (
-            <div key={`t-${i}`} className="h-14 sm:h-20 rounded-lg bg-navyBg/35 border border-navyLine/30" />
+            <div key={`t-${i}`} className="h-16 sm:h-20 rounded-lg bg-navyBg/35 border border-navyLine/30" />
           ))}
         </div>
       </div>
