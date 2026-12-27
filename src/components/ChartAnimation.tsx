@@ -181,7 +181,7 @@ function buildQm(mode: ModeKey): Def {
     domain: [2628, 2654], candles, scenes: [
       { visible: 2, hi: [1], over: [line(Y(qml), { color: AMBER, label: 'Left Shoulder → QML', lc: AMBER }), mark(cx(1, n), Y(f(2643.5)), buy ? 'up' : 'down', shoulder, AMBER)], en: 'A Quasimodo starts with a Left Shoulder, the swing high or low that later becomes the Quasimodo Level (QML).', bm: 'Quasimodo bermula dengan Left Shoulder, swing high atau low yang kemudiannya menjadi Quasimodo Level (QML).' },
       { visible: 6, hi: [5], over: [line(Y(qml), { color: AMBER, dash: '3 3', label: 'Left Shoulder liquidity', lc: AMBER }), mark(cx(5, n), Y(f(2648)), buy ? 'up' : 'down', 'Head · liquidity sweep', VIOLET)], en: buy ? 'Price bounces, then dips below the Left Shoulder to sweep Sell-Side Liquidity and form the Head.' : 'Price pulls back, then spikes above the Left Shoulder to sweep Buy-Side Liquidity and form the Head.', bm: buy ? 'Harga melantun, kemudian turun bawah Left Shoulder untuk sapu Sell-Side Liquidity dan membentuk Head.' : 'Harga pullback, kemudian melonjak atas Left Shoulder untuk sapu Buy-Side Liquidity dan membentuk Head.' },
-      { visible: 8, hi: [7], over: [line(Y(low), { color: BLUE, dash: '3 3', label: buy ? 'Protected high' : 'Protected low', lc: BLUE }), text(cx(7, n), Y(f(2631.6)), 'BOS', { color: RED, size: 9.5, weight: 800, anchor: 'middle' })], en: buy ? 'When a body closes above the pullback high, structure breaks (BOS) and trapped breakdown sellers are left underwater.' : 'When a body closes below the pullback low, structure breaks (BOS) and trapped breakout buyers are left underwater.', bm: buy ? 'Bila badan candle tutup di atas high pullback, struktur pecah (BOS) dan seller yang terperangkap terus kerugian.' : 'Bila badan candle tutup di bawah low pullback, struktur pecah (BOS) dan buyer yang terperangkap terus kerugian.' },
+      { visible: 8, hi: [7], over: [line(Y(low), { color: BLUE, dash: '3 3', label: buy ? 'Protected high' : 'Protected low', lc: BLUE }), text(cx(7, n), Y(f(2631.6)), 'BOS', { color: RED, size: 9, weight: 800, anchor: 'middle' })], en: buy ? 'When a body closes above the pullback high, structure breaks (BOS) and trapped breakdown sellers are left underwater.' : 'When a body closes below the pullback low, structure breaks (BOS) and trapped breakout buyers are left underwater.', bm: buy ? 'Bila badan candle tutup di atas high pullback, struktur pecah (BOS) dan seller yang terperangkap terus kerugian.' : 'Bila badan candle tutup di bawah low pullback, struktur pecah (BOS) dan buyer yang terperangkap terus kerugian.' },
       { visible: 10, hi: [9], over: [zone(cx(8, n) - 10, Math.min(Y(f(2644)), Y(f(2642))), R - cx(8, n) + 6, Math.abs(Y(f(2644)) - Y(f(2642))), { fill: AMBER, stroke: AMBER, dash: '3 3', op: 0.14, label: qmlZone, lc: AMBER }), line(Y(qml), { color: AMBER, dash: '3 3', label: 'QML' })], en: 'Price returns to the Left Shoulder, now the QML zone, where trapped traders exit and smart money looks to enter the reversal.', bm: 'Harga kembali ke Left Shoulder, kini zon QML, tempat trader terperangkap keluar dan smart money cari entry pembalikan.' },
       { visible: n, hi: [9, 10], over: [line(Y(entry), { color: AMBER, label: `${buy ? 'Buy' : 'Sell'} entry ${entry.toFixed(1)}`, lc: AMBER }), line(Y(sl), { color: RED, label: `SL ${sl.toFixed(1)}`, lc: RED }), line(Y(tp), { color: GREEN, label: `TP ${tp.toFixed(1)}`, lc: GREEN }), pill(cx(9, n) + 22, Y(f(2646)), buy ? 'BUY' : 'SELL', buy ? MINT : RED), mark(cx(9, n), Y(f(2643.5)), buy ? 'up' : 'down', 'QML retest', buy ? MINT : AMBER)], en: buy ? 'Buy the QML retest with a stop below the Head and a target at the new high for a strong reward-to-risk trade.' : 'Sell the QML retest with a stop above the Head and a target at the new low for a strong reward-to-risk trade.', bm: buy ? 'Buy semasa retest QML dengan SL bawah Head dan TP di high baharu untuk trade reward-to-risk yang kukuh.' : 'Sell semasa retest QML dengan SL di atas Head dan TP di low baharu untuk trade reward-to-risk yang kukuh.' },
     ],
@@ -295,13 +295,15 @@ function CandleShape({ c, x, Y, bw }: { c: Candle; x: number; Y: (p: number) => 
 }
 
 function ChartSvg({
-  def, scene, visible, zoom, panX, onZoomChange, onPanChange, onResetView,
+  def, scene, sceneIndex, visible, zoom, panX, lang, onZoomChange, onPanChange, onResetView,
 }: {
   def: Def;
   scene: Scene;
+  sceneIndex: number;
   visible: number;
   zoom: number;
   panX: number;
+  lang: NoteLang;
   onZoomChange: (zoom: number) => void;
   onPanChange: (panX: number) => void;
   onResetView: () => void;
@@ -315,6 +317,7 @@ function ChartSvg({
   const drag = useRef<{ pointerId: number; startX: number; panX: number } | null>(null);
   const [crosshair, setCrosshair] = useState<{ index: number; x: number; y: number } | null>(null);
   const clipId = `chart-plot-${React.useId().replace(/:/g, '')}`;
+  useEffect(() => setCrosshair(null), [sceneIndex, visible]);
   const clampPan = (value: number, scale = zoom) => {
     const limit = Math.abs(scale - 1) * PW / 2;
     return Math.max(-limit, Math.min(limit, value));
@@ -364,12 +367,12 @@ function ChartSvg({
   return (
     <div className="overflow-hidden bg-white">
       <div className="flex items-center justify-between border-b border-slate-200 px-3 py-1.5 text-[10px] text-slate-500">
-        <span>{zoom > 1 ? (zoom.toFixed(1) + '×') : (def.lineView ? 'Line' : 'Candles')} · {def.candles.length ? '15m' : 'R:R'}</span>
+        <span>{def.candles.length ? `${zoom.toFixed(1)}× · ${def.lineView ? 'Line' : 'Candles'} · 15m` : (lang === 'BM' ? 'Risiko-ganjaran' : 'Risk-to-reward')}</span>
         <div className="flex items-center gap-1">
           {total > 0 && <>
-            <button type="button" onClick={() => setZoom(zoom * 0.85)} disabled={zoom <= 0.75} aria-label="Zoom out" title="Zoom out" className="rounded p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-40"><ZoomOut className="h-3.5 w-3.5" /></button>
-            <button type="button" onClick={() => setZoom(zoom * 1.18)} disabled={zoom >= 3} aria-label="Zoom in" title="Zoom in" className="rounded p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-40"><ZoomIn className="h-3.5 w-3.5" /></button>
-            <button type="button" onClick={onResetView} aria-label="Reset chart view" title="Reset chart view" className="rounded p-1 text-slate-600 hover:bg-slate-100"><Maximize2 className="h-3.5 w-3.5" /></button>
+            <button type="button" onClick={() => setZoom(zoom * 0.85)} disabled={zoom <= 0.75} aria-label={lang === 'BM' ? 'Zum keluar' : 'Zoom out'} title={lang === 'BM' ? 'Zum keluar' : 'Zoom out'} className="rounded p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-40"><ZoomOut className="h-3.5 w-3.5" /></button>
+            <button type="button" onClick={() => setZoom(zoom * 1.18)} disabled={zoom >= 3} aria-label={lang === 'BM' ? 'Zum masuk' : 'Zoom in'} title={lang === 'BM' ? 'Zum masuk' : 'Zoom in'} className="rounded p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-40"><ZoomIn className="h-3.5 w-3.5" /></button>
+            <button type="button" onClick={onResetView} aria-label={lang === 'BM' ? 'Reset paparan carta' : 'Reset chart view'} title={lang === 'BM' ? 'Reset paparan' : 'Reset chart view'} className="rounded p-1 text-slate-600 hover:bg-slate-100"><Maximize2 className="h-3.5 w-3.5" /></button>
           </>}
         </div>
       </div>
@@ -377,7 +380,7 @@ function ChartSvg({
         viewBox={`0 0 ${W} ${H}`}
         className={`block h-auto w-full max-w-full select-none ${zoom > 1 ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'}`}
         role="img"
-        aria-label="Interactive illustrative trading chart. Scroll to zoom and drag to pan."
+        aria-label={lang === 'BM' ? 'Carta simulasi interaktif. Skrol untuk zum dan seret untuk gerak.' : 'Interactive illustrative trading chart. Scroll to zoom and drag to pan.'}
         onWheel={handleWheel}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
@@ -402,7 +405,6 @@ function ChartSvg({
           const y = Y(tick);
           return (
             <g key={`y-${i}`}>
-              <line x1={L} x2={R} y1={y} y2={y} stroke="#D7DEE7" strokeOpacity={i === 4 ? 0.9 : 0.75} strokeDasharray="1 4" />
               <text x={R + 7} y={y} fill="#64748B" fontSize={9} fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace" dominantBaseline="middle">{tick.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</text>
             </g>
           );
@@ -411,6 +413,7 @@ function ChartSvg({
         <line x1={L} x2={W - 5} y1={250} y2={250} stroke="#CBD5E1" strokeOpacity={0.9} />
         <g clipPath={`url(#${clipId})`} transform={plotTransform}>
           <rect x={L} y={TOP} width={PW} height={PH} fill="#FFFFFF" />
+          {yTicks.map((tick, i) => <line key={`y-grid-${i}`} x1={L} x2={R} y1={Y(tick)} y2={Y(tick)} stroke="#D7DEE7" strokeOpacity={i === 4 ? 0.9 : 0.75} strokeDasharray="1 4" />)}
           {Array.from({ length: 7 }, (_, i) => {
             const x = L + (PW * i) / 6;
             return <line key={`x-${i}`} x1={x} x2={x} y1={TOP} y2={BOT} stroke="#D7DEE7" strokeOpacity={0.75} strokeDasharray="1 4" />;
@@ -441,8 +444,8 @@ function ChartSvg({
           <rect x={R + 4} y={crosshair.y - 8} width={W - R - 9} height={16} rx={2} fill="#475569" />
           <text x={R + 7} y={crosshair.y} fill="#FFFFFF" fontSize={8} fontWeight={700} fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace" dominantBaseline="middle">{crosshairPrice.toFixed(2)}</text>
         </g>}
-        <text x={L} y={271} fill="#64748B" fontSize={8} fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace">Earlier</text>
-        <text x={R} y={271} textAnchor="end" fill="#64748B" fontSize={8} fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace">Latest</text>
+        <text x={L} y={271} fill="#64748B" fontSize={8} fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace">{lang === 'BM' ? 'Awal' : 'Earlier'}</text>
+        <text x={R} y={271} textAnchor="end" fill="#64748B" fontSize={8} fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace">{lang === 'BM' ? 'Terkini' : 'Latest'}</text>
       </svg>
     </div>
   );
@@ -546,9 +549,11 @@ export default function ChartAnimation({ animation, lang }: { animation: Animati
         <ChartSvg
           def={def}
           scene={scene}
+          sceneIndex={safeStep}
           visible={visible}
           zoom={zoom}
           panX={panX}
+          lang={lang}
           onZoomChange={setZoom}
           onPanChange={setPanX}
           onResetView={() => { setZoom(0.9); setPanX(0); }}
