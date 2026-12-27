@@ -15,8 +15,8 @@ export const ANIMATION_TITLES: Record<AnimationKey, Record<NoteLang, string>> = 
   rr: { EN: 'Risk-to-Reward & Breakeven Win Rate', BM: 'Risk-to-Reward & Kadar Menang Pulang Modal' },
 };
 
-const W = 360, H = 212, L = 18, R = 342, TOP = 14, BOT = 164, PW = R - L, PH = BOT - TOP;
-const MINT = '#52D1B8', GREEN = '#4ADE80', RED = '#F87171', BLUE = '#60A5FA', AMBER = '#FBBF24', VIOLET = '#A78BFA', SLATE = '#94A3B8';
+const W = 400, H = 240, L = 14, R = 344, TOP = 24, BOT = 170, PW = R - L, PH = BOT - TOP;
+const MINT = '#52D1B8', GREEN = '#089981', RED = '#F23645', BLUE = '#60A5FA', AMBER = '#FBBF24', VIOLET = '#A78BFA', SLATE = '#94A3B8';
 
 type Anchor = 'start' | 'middle' | 'end';
 interface Candle { o: number; h: number; l: number; c: number }
@@ -220,7 +220,7 @@ function renderOverlay(o: Over) {
         <g>
           <line x1={o.x1 ?? L} x2={o.x2 ?? R} y1={o.y} y2={o.y} stroke={o.color || MINT} strokeWidth={o.w ?? 1.3} strokeDasharray={o.dash} strokeLinecap="round" />
           {o.label && (
-            <text x={o.lx ?? R - 3} y={Math.min(BOT - 2, Math.max(10, o.y - 5))} textAnchor={o.anchor ?? 'end'} fill={o.lc || o.color || MINT} fontSize={8} fontWeight={700} dominantBaseline="middle">
+            <text x={o.lx ?? R - 3} y={Math.min(BOT - 2, Math.max(TOP + 7, o.y - 5))} textAnchor={o.anchor ?? 'end'} fill={o.lc || o.color || MINT} fontSize={8} fontWeight={700} paintOrder="stroke" stroke="#0A1522" strokeWidth={3} strokeLinejoin="round" dominantBaseline="middle">
               {o.label}
             </text>
           )}
@@ -231,7 +231,7 @@ function renderOverlay(o: Over) {
         <g>
           <rect x={o.x} y={o.y} width={Math.max(0, o.w)} height={Math.max(0, o.h)} rx={o.rx ?? 3} fill={o.fill || MINT} fillOpacity={o.op ?? 0.16} stroke={o.stroke} strokeOpacity={o.stroke ? 0.7 : undefined} strokeWidth={o.stroke ? 1 : undefined} strokeDasharray={o.dash} />
           {o.label && (
-            <text x={o.x + 6} y={o.y + Math.min(11, Math.max(8, o.h / 2))} textAnchor="start" fill={o.lc || o.stroke || MINT} fontSize={8} fontWeight={700} dominantBaseline="middle">
+            <text x={o.x + 6} y={o.y + Math.min(11, Math.max(8, o.h / 2))} textAnchor="start" fill={o.lc || o.stroke || MINT} fontSize={8} fontWeight={700} paintOrder="stroke" stroke="#0A1522" strokeWidth={3} strokeLinejoin="round" dominantBaseline="middle">
               {o.label}
             </text>
           )}
@@ -258,14 +258,14 @@ function renderOverlay(o: Over) {
         return (
           <g>
             <polygon points={`${x},${o.y - 13} ${x - 4.5},${o.y - 5} ${x + 4.5},${o.y - 5}`} fill={col} />
-            <text x={lx} y={Math.max(9, o.y - 20)} textAnchor="middle" fill={col} fontSize={8} fontWeight={800} dominantBaseline="middle">{o.label}</text>
+            <text x={lx} y={Math.max(TOP + 6, o.y - 20)} textAnchor="middle" fill={col} fontSize={8} fontWeight={800} paintOrder="stroke" stroke="#0A1522" strokeWidth={3} strokeLinejoin="round" dominantBaseline="middle">{o.label}</text>
           </g>
         );
       }
       return (
         <g>
           <polygon points={`${x},${o.y + 13} ${x - 4.5},${o.y + 5} ${x + 4.5},${o.y + 5}`} fill={col} />
-          <text x={lx} y={Math.min(H - 6, o.y + 21)} textAnchor="middle" fill={col} fontSize={8} fontWeight={800} dominantBaseline="middle">{o.label}</text>
+          <text x={lx} y={Math.min(BOT - 4, o.y + 21)} textAnchor="middle" fill={col} fontSize={8} fontWeight={800} paintOrder="stroke" stroke="#0A1522" strokeWidth={3} strokeLinejoin="round" dominantBaseline="middle">{o.label}</text>
         </g>
       );
     }
@@ -288,8 +288,8 @@ function CandleShape({ c, x, Y, bw }: { c: Candle; x: number; Y: (p: number) => 
   const top = Math.min(yO, yC), h = Math.max(1.8, Math.abs(yC - yO));
   return (
     <g>
-      <line x1={x} x2={x} y1={Y(c.h)} y2={Y(c.l)} stroke={col} strokeWidth={1.25} strokeLinecap="round" />
-      <rect x={x - bw / 2} y={top} width={bw} height={h} rx={1} fill={bull ? '#22C55E' : '#EF4444'} stroke={col} strokeWidth={1.1} />
+      <line x1={x} x2={x} y1={Y(c.h)} y2={Y(c.l)} stroke={col} strokeWidth={1.15} strokeLinecap="round" />
+      <rect x={x - bw / 2} y={top} width={bw} height={h} rx={0.75} fill={col} stroke={col} strokeWidth={0.8} />
     </g>
   );
 }
@@ -298,11 +298,34 @@ function ChartSvg({ def, scene }: { def: Def; scene: Scene }) {
   const Y = mkY(def.domain[0], def.domain[1]), total = def.candles.length, vis = def.candles.slice(0, scene.visible);
   const bw = total ? Math.max(5, Math.min(18, (PW / total) * 0.52)) : 0;
   const hi = new Set(scene.hi || []);
+  const yTicks = Array.from({ length: 5 }, (_, i) => def.domain[1] - ((def.domain[1] - def.domain[0]) * i) / 4);
+  const current = vis[vis.length - 1];
+  const currentColor = current ? (current.c >= current.o ? GREEN : RED) : MINT;
+  const xTicks = total ? Array.from({ length: 5 }, (_, i) => {
+    const index = Math.round(((total - 1) * i) / 4);
+    return { x: cx(index, total), label: i === 4 ? 'Latest' : `Bar ${index + 1}` };
+  }) : [];
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full max-w-full select-none" role="img" aria-label="Animated trading chart">
-      <rect width={W} height={H} fill="#0E1B2A" />
-      {[TOP, (TOP + BOT) / 2, BOT].map((y, i) => <line key={i} x1={L} x2={R} y1={y} y2={y} stroke="#23364C" strokeOpacity={0.55} strokeDasharray="2 5" />)}
+      <rect width={W} height={H} fill="#0A1522" />
+      <rect x={L} y={TOP} width={PW} height={PH} fill="#0B1118" />
+      {def.candles.length > 0 && yTicks.map((tick, i) => {
+        const y = Y(tick);
+        return (
+          <g key={`y-${i}`}>
+            <line x1={L} x2={R} y1={y} y2={y} stroke="#34404C" strokeOpacity={i === 4 ? 0.7 : 0.55} strokeDasharray="1 4" />
+            <text x={R + 7} y={y} fill="#8994A3" fontSize={8.5} fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace" dominantBaseline="middle">{tick.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</text>
+          </g>
+        );
+      })}
+      {Array.from({ length: 6 }, (_, i) => {
+        const x = L + (PW * i) / 5;
+        return <line key={`x-${i}`} x1={x} x2={x} y1={TOP} y2={BOT} stroke="#34404C" strokeOpacity={0.48} strokeDasharray="1 4" />;
+      })}
+      <line x1={R + 2} x2={R + 2} y1={TOP} y2={BOT} stroke="#34404C" strokeOpacity={0.75} />
+      <line x1={L} x2={W - 5} y1={198} y2={198} stroke="#34404C" strokeOpacity={0.7} />
       {vis.map((_, i) => hi.has(i) ? <rect key={`hi-${i}`} x={cx(i, total) - bw} y={TOP + 1} width={bw * 2} height={PH - 2} rx={3} fill={MINT} fillOpacity={0.08} /> : null)}
+      {scene.over.filter(o => o.k === 'zone' || o.k === 'band').map((o, i) => <React.Fragment key={`under-${i}`}>{renderOverlay(o)}</React.Fragment>)}
       {def.lineView ? (
         <>
           <polyline points={vis.map((c, i) => `${cx(i, total)},${Y(c.c)}`).join(' ')} fill="none" stroke={MINT} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
@@ -311,7 +334,25 @@ function ChartSvg({ def, scene }: { def: Def; scene: Scene }) {
       ) : (
         vis.map((c, i) => <CandleShape key={i} c={c} x={cx(i, total)} Y={Y} bw={bw} />)
       )}
-      {scene.over.map((o, i) => <React.Fragment key={i}>{renderOverlay(o)}</React.Fragment>)}
+      {current && (
+        <g>
+          <line x1={L} x2={R} y1={Y(current.c)} y2={Y(current.c)} stroke={currentColor} strokeOpacity={0.55} strokeDasharray="3 3" />
+          <rect x={R + 4} y={Y(current.c) - 7} width={W - R - 9} height={14} rx={2} fill={currentColor} />
+          <text x={R + 7} y={Y(current.c)} fill="#FFFFFF" fontSize={7.5} fontWeight={700} fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace" dominantBaseline="middle">{current.c.toFixed(2)}</text>
+        </g>
+      )}
+      {scene.over.filter(o => o.k !== 'zone' && o.k !== 'band').map((o, i) => <React.Fragment key={`over-${i}`}>{renderOverlay(o)}</React.Fragment>)}
+      {current && (
+        <text x={L} y={13} fill="#8994A3" fontSize={8} fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace">
+          <tspan fill="#CBD5E1">O {current.o.toFixed(2)}</tspan>
+          <tspan dx={8} fill="#CBD5E1">H {current.h.toFixed(2)}</tspan>
+          <tspan dx={8} fill="#CBD5E1">L {current.l.toFixed(2)}</tspan>
+          <tspan dx={8} fill={currentColor}>C {current.c.toFixed(2)}</tspan>
+        </text>
+      )}
+      {xTicks.map((tick, i) => (
+        <text key={`xt-${i}`} x={tick.x} y={216} textAnchor={i === 0 ? 'start' : i === xTicks.length - 1 ? 'end' : 'middle'} fill="#8994A3" fontSize={8} fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace">{tick.label}</text>
+      ))}
     </svg>
   );
 }
@@ -389,7 +430,7 @@ export default function ChartAnimation({ animation, lang }: { animation: Animati
         <div className="flex min-w-0 items-center gap-2">
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-mint/25 bg-mint/10 text-mint"><LineChartIcon className="h-3.5 w-3.5" /></span>
           <div className="min-w-0">
-            <p className="text-[9.5px] font-semibold uppercase tracking-[0.16em] text-mint/80">{lang === 'BM' ? 'Carta interaktif' : 'Interactive chart'}</p>
+            <p className="text-[9.5px] font-semibold uppercase tracking-[0.16em] text-mint/80">{lang === 'BM' ? 'Carta interaktif · simulasi 15m' : 'Interactive chart · illustrative 15m'}</p>
             <h4 className="text-[13px] font-semibold leading-snug text-white">{ANIMATION_TITLES[animation][lang]}</h4>
           </div>
         </div>
@@ -401,7 +442,7 @@ export default function ChartAnimation({ animation, lang }: { animation: Animati
           </div>
         )}
       </div>
-      <div className="border-y border-navyLine/70 bg-navyBg"><ChartSvg def={def} scene={scene} /></div>
+      <div className="border-y border-navyLine/70 bg-[#0A1522]"><ChartSvg def={def} scene={scene} /></div>
       <div className="flex flex-wrap gap-x-3 gap-y-1.5 border-b border-navyLine/70 bg-navyBg px-3.5 py-2 text-[10px] text-slate-400 sm:px-4" aria-label={lang === 'BM' ? 'Petunjuk warna carta' : 'Chart color key'}>
         {colorKey.map(item => (
           <span key={item.label} className="inline-flex items-center gap-1.5 whitespace-nowrap">
