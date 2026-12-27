@@ -16,7 +16,7 @@ export const ANIMATION_TITLES: Record<AnimationKey, Record<NoteLang, string>> = 
 };
 
 const W = 440, H = 292, L = 16, R = 378, TOP = 34, BOT = 222, PW = R - L, PH = BOT - TOP;
-const MINT = '#52D1B8', GREEN = '#089981', RED = '#F23645', BLUE = '#60A5FA', AMBER = '#FBBF24', VIOLET = '#A78BFA', SLATE = '#94A3B8';
+const MINT = '#0F766E', GREEN = '#089981', RED = '#F23645', BLUE = '#2563EB', AMBER = '#B45309', VIOLET = '#7C3AED', SLATE = '#64748B';
 
 type Anchor = 'start' | 'middle' | 'end';
 interface Candle { o: number; h: number; l: number; c: number }
@@ -181,7 +181,7 @@ function buildQm(mode: ModeKey): Def {
     domain: [2628, 2654], candles, scenes: [
       { visible: 2, hi: [1], over: [line(Y(qml), { color: AMBER, label: 'Left Shoulder → QML', lc: AMBER }), mark(cx(1, n), Y(f(2643.5)), buy ? 'up' : 'down', shoulder, AMBER)], en: 'A Quasimodo starts with a Left Shoulder, the swing high or low that later becomes the Quasimodo Level (QML).', bm: 'Quasimodo bermula dengan Left Shoulder, swing high atau low yang kemudiannya menjadi Quasimodo Level (QML).' },
       { visible: 6, hi: [5], over: [line(Y(qml), { color: AMBER, dash: '3 3', label: 'Left Shoulder liquidity', lc: AMBER }), mark(cx(5, n), Y(f(2648)), buy ? 'up' : 'down', 'Head · liquidity sweep', VIOLET)], en: buy ? 'Price bounces, then dips below the Left Shoulder to sweep Sell-Side Liquidity and form the Head.' : 'Price pulls back, then spikes above the Left Shoulder to sweep Buy-Side Liquidity and form the Head.', bm: buy ? 'Harga melantun, kemudian turun bawah Left Shoulder untuk sapu Sell-Side Liquidity dan membentuk Head.' : 'Harga pullback, kemudian melonjak atas Left Shoulder untuk sapu Buy-Side Liquidity dan membentuk Head.' },
-      { visible: 8, hi: [7], over: [line(Y(low), { color: BLUE, dash: '3 3', label: buy ? 'Protected high' : 'Protected low', lc: BLUE }), text(cx(7, n), Y(f(2631.6)), 'BOS', { color: RED, size: 9, weight: 800, anchor: 'middle' })], en: buy ? 'When a body closes above the pullback high, structure breaks (BOS) and trapped breakdown sellers are left underwater.' : 'When a body closes below the pullback low, structure breaks (BOS) and trapped breakout buyers are left underwater.', bm: buy ? 'Bila badan candle tutup di atas high pullback, struktur pecah (BOS) dan seller yang terperangkap terus kerugian.' : 'Bila badan candle tutup di bawah low pullback, struktur pecah (BOS) dan buyer yang terperangkap terus kerugian.' },
+      { visible: 8, hi: [7], over: [line(Y(low), { color: BLUE, dash: '3 3', label: buy ? 'Protected high' : 'Protected low', lc: BLUE }), text(cx(7, n), Y(f(2631.6)), 'BOS', { color: RED, size: 9.5, weight: 800, anchor: 'middle' })], en: buy ? 'When a body closes above the pullback high, structure breaks (BOS) and trapped breakdown sellers are left underwater.' : 'When a body closes below the pullback low, structure breaks (BOS) and trapped breakout buyers are left underwater.', bm: buy ? 'Bila badan candle tutup di atas high pullback, struktur pecah (BOS) dan seller yang terperangkap terus kerugian.' : 'Bila badan candle tutup di bawah low pullback, struktur pecah (BOS) dan buyer yang terperangkap terus kerugian.' },
       { visible: 10, hi: [9], over: [zone(cx(8, n) - 10, Math.min(Y(f(2644)), Y(f(2642))), R - cx(8, n) + 6, Math.abs(Y(f(2644)) - Y(f(2642))), { fill: AMBER, stroke: AMBER, dash: '3 3', op: 0.14, label: qmlZone, lc: AMBER }), line(Y(qml), { color: AMBER, dash: '3 3', label: 'QML' })], en: 'Price returns to the Left Shoulder, now the QML zone, where trapped traders exit and smart money looks to enter the reversal.', bm: 'Harga kembali ke Left Shoulder, kini zon QML, tempat trader terperangkap keluar dan smart money cari entry pembalikan.' },
       { visible: n, hi: [9, 10], over: [line(Y(entry), { color: AMBER, label: `${buy ? 'Buy' : 'Sell'} entry ${entry.toFixed(1)}`, lc: AMBER }), line(Y(sl), { color: RED, label: `SL ${sl.toFixed(1)}`, lc: RED }), line(Y(tp), { color: GREEN, label: `TP ${tp.toFixed(1)}`, lc: GREEN }), pill(cx(9, n) + 22, Y(f(2646)), buy ? 'BUY' : 'SELL', buy ? MINT : RED), mark(cx(9, n), Y(f(2643.5)), buy ? 'up' : 'down', 'QML retest', buy ? MINT : AMBER)], en: buy ? 'Buy the QML retest with a stop below the Head and a target at the new high for a strong reward-to-risk trade.' : 'Sell the QML retest with a stop above the Head and a target at the new low for a strong reward-to-risk trade.', bm: buy ? 'Buy semasa retest QML dengan SL bawah Head dan TP di high baharu untuk trade reward-to-risk yang kukuh.' : 'Sell semasa retest QML dengan SL di atas Head dan TP di low baharu untuk trade reward-to-risk yang kukuh.' },
     ],
@@ -203,9 +203,9 @@ function buildRr(): Def {
         bar(105, 42, rw, 26, MINT, 5), text(105 + rw / 2, 55.5, `Reward ${r}R`, { color: '#0A1522', size: 8.5, weight: 800, anchor: 'middle' }),
         text(180, 90, 'BREAKEVEN WIN RATE', { color: SLATE, size: 8.5, weight: 700, anchor: 'middle' }),
         text(180, 118, pctStr, { color: MINT, size: 27, weight: 800, anchor: 'middle' }),
-        bar(60, 139, 240, 8, '#23364C', 4), bar(60, 139, 240 * (pct / 50), 8, MINT, 4),
+        bar(60, 139, 240, 8, '#E2E8F0', 4), bar(60, 139, 240 * (pct / 50), 8, MINT, 4),
         text(60, 158, '0%', { color: SLATE, size: 8, anchor: 'start' }), text(300, 158, '50%', { color: SLATE, size: 8, anchor: 'end' }),
-        text(180, 181, `Breakeven = 1 ÷ (1 + ${r}) = ${pctStr}`, { color: '#CBD5E1', size: 9.5, anchor: 'middle' }),
+        text(180, 181, `Breakeven = 1 ÷ (1 + ${r}) = ${pctStr}`, { color: '#334155', size: 9.5, anchor: 'middle' }),
         text(180, 198, `Breakeven pace: 1 win per ${r} ${r === 1 ? 'loss' : 'losses'}`, { color: '#64748B', size: 8.5, anchor: 'middle' }),
       ], en, bm,
     };
@@ -599,3 +599,4 @@ export default function ChartAnimation({ animation, lang }: { animation: Animati
     </article>
   );
 }
+
