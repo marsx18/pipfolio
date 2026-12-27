@@ -294,13 +294,24 @@ function CandleShape({ c, x, Y, bw }: { c: Candle; x: number; Y: (p: number) => 
   );
 }
 
+function formCandle(candle: Candle, progress: number, index: number): Candle {
+  const p = Math.max(0, Math.min(1, progress));
+  const wave = Math.sin(p * Math.PI * 4 + index * 1.7) * 0.07 * Math.sin(Math.PI * p);
+  const closeProgress = Math.max(0, Math.min(1, p + wave));
+  const close = candle.o + (candle.c - candle.o) * closeProgress;
+  const wickMotion = Math.abs(Math.sin(p * Math.PI * 3 + index)) * (candle.h - candle.l) * 0.12 * Math.sin(Math.PI * p);
+  const high = Math.max(candle.o, close, Math.min(candle.h, candle.o + (candle.h - candle.o) * p + wickMotion));
+  const low = Math.min(candle.o, close, Math.max(candle.l, candle.o + (candle.l - candle.o) * p - wickMotion));
+  return { o: candle.o, c: close, h: high, l: low };
+}
+
 function ChartSvg({
-  def, scene, sceneIndex, visible, zoom, panX, lang, onZoomChange, onPanChange, onResetView,
+  def, scene, sceneIndex, candleProgress, zoom, panX, lang, onZoomChange, onPanChange, onResetView,
 }: {
   def: Def;
   scene: Scene;
   sceneIndex: number;
-  visible: number;
+  candleProgress: number;
   zoom: number;
   panX: number;
   lang: NoteLang;
@@ -308,7 +319,13 @@ function ChartSvg({
   onPanChange: (panX: number) => void;
   onResetView: () => void;
 }) {
-  const Y = mkY(def.domain[0], def.domain[1]), total = def.candles.length, vis = def.candles.slice(0, visible);
+  const Y = mkY(def.domain[0], def.domain[1]), total = def.candles.length;
+  const completeCount = Math.min(total, Math.floor(candleProgress));
+  const formingProgress = candleProgress - completeCount;
+  const vis = def.candles.slice(0, completeCount);
+  if (formingProgress > 0 && completeCount < total) {
+    vis.push(formCandle(def.candles[completeCount], formingProgress, completeCount));
+  }
   const bw = total ? Math.max(5, Math.min(18, (PW / total) * 0.52)) : 0;
   const hi = new Set(scene.hi || []);
   const yTicks = Array.from({ length: 5 }, (_, i) => def.domain[1] - ((def.domain[1] - def.domain[0]) * i) / 4);
@@ -317,7 +334,7 @@ function ChartSvg({
   const drag = useRef<{ pointerId: number; startX: number; panX: number } | null>(null);
   const [crosshair, setCrosshair] = useState<{ index: number; x: number; y: number } | null>(null);
   const clipId = `chart-plot-${React.useId().replace(/:/g, '')}`;
-  useEffect(() => setCrosshair(null), [sceneIndex, visible]);
+  useEffect(() => setCrosshair(null), [sceneIndex]);
   const clampPan = (value: number, scale = zoom) => {
     const limit = Math.abs(scale - 1) * PW / 2;
     return Math.max(-limit, Math.min(limit, value));
@@ -484,9 +501,9 @@ export default function ChartAnimation({ animation, lang }: { animation: Animati
   const safeStep = Math.min(Math.floor(scenePosition), total - 1);
   const scene = def.scenes[safeStep];
   const progressWithinScene = scenePosition - safeStep;
-  const startVisible = safeStep === 0 ? Math.min(scene.visible, 1) : def.scenes[safeStep - 1].visible;
-  const visible = def.candles.length
-    ? Math.max(1, Math.round(startVisible + (scene.visible - startVisible) * progressWithinScene))
+  const startVisible = safeStep === 0 ? 0 : def.scenes[safeStep - 1].visible;
+  const candleProgress = def.candles.length
+    ? Math.max(0, startVisible + (scene.visible - startVisible) * progressWithinScene)
     : 0;
   const caption = lang === 'BM' ? scene.bm : scene.en;
   const colorKey = animation === 'rr'
@@ -514,10 +531,21 @@ export default function ChartAnimation({ animation, lang }: { animation: Animati
 
   useEffect(() => {
     if (!playing) return;
-    if (playhead >= 100) { setPlaying(false); return; }
-    const id = window.setTimeout(() => setPlayhead(value => Math.min(100, value + 2)), 120);
-    return () => window.clearTimeout(id);
-  }, [playing, playhead]);
+    const durationMs = 18000;
+    const startedAt = performance.now() - (playhead / 100) * durationMs;
+    let frameId = 0;
+    const animate = (now: number) => {
+      const progress = Math.min(100, ((now - startedAt) / durationMs) * 100);
+      setPlayhead(progress);
+      if (progress >= 100) {
+        setPlaying(false);
+        return;
+      }
+      frameId = window.requestAnimationFrame(animate);
+    };
+    frameId = window.requestAnimationFrame(animate);
+    return () => window.cancelAnimationFrame(frameId);
+  }, [playing]);
 
   const togglePlay = () => {
     if (playing) { setPlaying(false); return; }
@@ -550,7 +578,7 @@ export default function ChartAnimation({ animation, lang }: { animation: Animati
           def={def}
           scene={scene}
           sceneIndex={safeStep}
-          visible={visible}
+          candleProgress={candleProgress}
           zoom={zoom}
           panX={panX}
           lang={lang}
