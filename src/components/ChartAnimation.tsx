@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, LineChart as LineChartIcon, Pause, Play, RotateCcw } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { LineChart as LineChartIcon, Maximize2, Pause, Play, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 import type { NoteLang } from '../types';
 
 export type AnimationKey = 'sessions' | 'structure' | 'fvg' | 'ifvg' | 'msnr' | 'sbr_rbs' | 'qm' | 'rr';
@@ -15,8 +15,8 @@ export const ANIMATION_TITLES: Record<AnimationKey, Record<NoteLang, string>> = 
   rr: { EN: 'Risk-to-Reward & Breakeven Win Rate', BM: 'Risk-to-Reward & Kadar Menang Pulang Modal' },
 };
 
-const W = 400, H = 240, L = 14, R = 344, TOP = 24, BOT = 170, PW = R - L, PH = BOT - TOP;
-const MINT = '#52D1B8', GREEN = '#089981', RED = '#F23645', BLUE = '#60A5FA', AMBER = '#FBBF24', VIOLET = '#A78BFA', SLATE = '#94A3B8';
+const W = 440, H = 292, L = 16, R = 378, TOP = 34, BOT = 222, PW = R - L, PH = BOT - TOP;
+const MINT = '#0F766E', GREEN = '#089981', RED = '#F23645', BLUE = '#2563EB', AMBER = '#B45309', VIOLET = '#7C3AED', SLATE = '#64748B';
 
 type Anchor = 'start' | 'middle' | 'end';
 interface Candle { o: number; h: number; l: number; c: number }
@@ -203,9 +203,9 @@ function buildRr(): Def {
         bar(105, 42, rw, 26, MINT, 5), text(105 + rw / 2, 55.5, `Reward ${r}R`, { color: '#0A1522', size: 8.5, weight: 800, anchor: 'middle' }),
         text(180, 90, 'BREAKEVEN WIN RATE', { color: SLATE, size: 8.5, weight: 700, anchor: 'middle' }),
         text(180, 118, pctStr, { color: MINT, size: 27, weight: 800, anchor: 'middle' }),
-        bar(60, 139, 240, 8, '#23364C', 4), bar(60, 139, 240 * (pct / 50), 8, MINT, 4),
+        bar(60, 139, 240, 8, '#E2E8F0', 4), bar(60, 139, 240 * (pct / 50), 8, MINT, 4),
         text(60, 158, '0%', { color: SLATE, size: 8, anchor: 'start' }), text(300, 158, '50%', { color: SLATE, size: 8, anchor: 'end' }),
-        text(180, 181, `Breakeven = 1 ÷ (1 + ${r}) = ${pctStr}`, { color: '#CBD5E1', size: 9.5, anchor: 'middle' }),
+        text(180, 181, `Breakeven = 1 ÷ (1 + ${r}) = ${pctStr}`, { color: '#334155', size: 9.5, anchor: 'middle' }),
         text(180, 198, `Breakeven pace: 1 win per ${r} ${r === 1 ? 'loss' : 'losses'}`, { color: '#64748B', size: 8.5, anchor: 'middle' }),
       ], en, bm,
     };
@@ -220,7 +220,7 @@ function renderOverlay(o: Over) {
         <g>
           <line x1={o.x1 ?? L} x2={o.x2 ?? R} y1={o.y} y2={o.y} stroke={o.color || MINT} strokeWidth={o.w ?? 1.3} strokeDasharray={o.dash} strokeLinecap="round" />
           {o.label && (
-            <text x={o.lx ?? R - 3} y={Math.min(BOT - 2, Math.max(TOP + 7, o.y - 5))} textAnchor={o.anchor ?? 'end'} fill={o.lc || o.color || MINT} fontSize={8} fontWeight={700} paintOrder="stroke" stroke="#0A1522" strokeWidth={3} strokeLinejoin="round" dominantBaseline="middle">
+            <text x={o.lx ?? R - 3} y={Math.min(BOT - 2, Math.max(TOP + 7, o.y - 5))} textAnchor={o.anchor ?? 'end'} fill={o.lc || o.color || MINT} fontSize={8} fontWeight={700} paintOrder="stroke" stroke="#FFFFFF" strokeWidth={3} strokeLinejoin="round" dominantBaseline="middle">
               {o.label}
             </text>
           )}
@@ -231,7 +231,7 @@ function renderOverlay(o: Over) {
         <g>
           <rect x={o.x} y={o.y} width={Math.max(0, o.w)} height={Math.max(0, o.h)} rx={o.rx ?? 3} fill={o.fill || MINT} fillOpacity={o.op ?? 0.16} stroke={o.stroke} strokeOpacity={o.stroke ? 0.7 : undefined} strokeWidth={o.stroke ? 1 : undefined} strokeDasharray={o.dash} />
           {o.label && (
-            <text x={o.x + 6} y={o.y + Math.min(11, Math.max(8, o.h / 2))} textAnchor="start" fill={o.lc || o.stroke || MINT} fontSize={8} fontWeight={700} paintOrder="stroke" stroke="#0A1522" strokeWidth={3} strokeLinejoin="round" dominantBaseline="middle">
+            <text x={o.x + 6} y={o.y + Math.min(11, Math.max(8, o.h / 2))} textAnchor="start" fill={o.lc || o.stroke || MINT} fontSize={8} fontWeight={700} paintOrder="stroke" stroke="#FFFFFF" strokeWidth={3} strokeLinejoin="round" dominantBaseline="middle">
               {o.label}
             </text>
           )}
@@ -239,7 +239,7 @@ function renderOverlay(o: Over) {
       );
     case 'text':
       return (
-        <text x={o.x} y={o.y} textAnchor={o.anchor ?? 'start'} fill={o.color || '#E2E8F0'} fontSize={o.size ?? 9} fontWeight={o.weight ?? 500} dominantBaseline="middle">
+        <text x={o.x} y={o.y} textAnchor={o.anchor ?? 'start'} fill={o.color || '#334155'} fontSize={o.size ?? 9} fontWeight={o.weight ?? 500} dominantBaseline="middle">
           {o.t}
         </text>
       );
@@ -258,14 +258,14 @@ function renderOverlay(o: Over) {
         return (
           <g>
             <polygon points={`${x},${o.y - 13} ${x - 4.5},${o.y - 5} ${x + 4.5},${o.y - 5}`} fill={col} />
-            <text x={lx} y={Math.max(TOP + 6, o.y - 20)} textAnchor="middle" fill={col} fontSize={8} fontWeight={800} paintOrder="stroke" stroke="#0A1522" strokeWidth={3} strokeLinejoin="round" dominantBaseline="middle">{o.label}</text>
+            <text x={lx} y={Math.max(TOP + 6, o.y - 20)} textAnchor="middle" fill={col} fontSize={8} fontWeight={800} paintOrder="stroke" stroke="#FFFFFF" strokeWidth={3} strokeLinejoin="round" dominantBaseline="middle">{o.label}</text>
           </g>
         );
       }
       return (
         <g>
           <polygon points={`${x},${o.y + 13} ${x - 4.5},${o.y + 5} ${x + 4.5},${o.y + 5}`} fill={col} />
-          <text x={lx} y={Math.min(BOT - 4, o.y + 21)} textAnchor="middle" fill={col} fontSize={8} fontWeight={800} paintOrder="stroke" stroke="#0A1522" strokeWidth={3} strokeLinejoin="round" dominantBaseline="middle">{o.label}</text>
+          <text x={lx} y={Math.min(BOT - 4, o.y + 21)} textAnchor="middle" fill={col} fontSize={8} fontWeight={800} paintOrder="stroke" stroke="#FFFFFF" strokeWidth={3} strokeLinejoin="round" dominantBaseline="middle">{o.label}</text>
         </g>
       );
     }
@@ -294,66 +294,160 @@ function CandleShape({ c, x, Y, bw }: { c: Candle; x: number; Y: (p: number) => 
   );
 }
 
-function ChartSvg({ def, scene }: { def: Def; scene: Scene }) {
-  const Y = mkY(def.domain[0], def.domain[1]), total = def.candles.length, vis = def.candles.slice(0, scene.visible);
+function ChartSvg({
+  def, scene, sceneIndex, visible, zoom, panX, lang, onZoomChange, onPanChange, onResetView,
+}: {
+  def: Def;
+  scene: Scene;
+  sceneIndex: number;
+  visible: number;
+  zoom: number;
+  panX: number;
+  lang: NoteLang;
+  onZoomChange: (zoom: number) => void;
+  onPanChange: (panX: number) => void;
+  onResetView: () => void;
+}) {
+  const Y = mkY(def.domain[0], def.domain[1]), total = def.candles.length, vis = def.candles.slice(0, visible);
   const bw = total ? Math.max(5, Math.min(18, (PW / total) * 0.52)) : 0;
   const hi = new Set(scene.hi || []);
   const yTicks = Array.from({ length: 5 }, (_, i) => def.domain[1] - ((def.domain[1] - def.domain[0]) * i) / 4);
   const current = vis[vis.length - 1];
   const currentColor = current ? (current.c >= current.o ? GREEN : RED) : MINT;
-  const xTicks = total ? Array.from({ length: 5 }, (_, i) => {
-    const index = Math.round(((total - 1) * i) / 4);
-    return { x: cx(index, total), label: i === 4 ? 'Latest' : `Bar ${index + 1}` };
-  }) : [];
+  const drag = useRef<{ pointerId: number; startX: number; panX: number } | null>(null);
+  const [crosshair, setCrosshair] = useState<{ index: number; x: number; y: number } | null>(null);
+  const clipId = `chart-plot-${React.useId().replace(/:/g, '')}`;
+  useEffect(() => setCrosshair(null), [sceneIndex, visible]);
+  const clampPan = (value: number, scale = zoom) => {
+    const limit = Math.abs(scale - 1) * PW / 2;
+    return Math.max(-limit, Math.min(limit, value));
+  };
+  const setZoom = (value: number) => {
+    const next = Math.max(0.75, Math.min(3, value));
+    onZoomChange(next);
+    onPanChange(clampPan(panX, next));
+  };
+  const handleWheel = (event: React.WheelEvent<SVGSVGElement>) => {
+    if (!total) return;
+    event.preventDefault();
+    setZoom(zoom * (event.deltaY < 0 ? 1.12 : 0.89));
+  };
+  const handlePointerDown = (event: React.PointerEvent<SVGSVGElement>) => {
+    if (event.button !== 0 || zoom === 1 || !total) return;
+    setCrosshair(null);
+    drag.current = { pointerId: event.pointerId, startX: event.clientX, panX };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const handlePointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
+    const scale = W / event.currentTarget.getBoundingClientRect().width;
+    if (drag.current && drag.current.pointerId === event.pointerId) {
+      onPanChange(clampPan(drag.current.panX + (event.clientX - drag.current.startX) * scale));
+      return;
+    }
+    if (!total) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = (event.clientX - rect.left) * (W / rect.width);
+    const y = (event.clientY - rect.top) * (H / rect.height);
+    if (x < L || x > R || y < TOP || y > BOT) { setCrosshair(null); return; }
+    const dataX = (x - (L + R) / 2 - panX) / zoom + (L + R) / 2;
+    const index = Math.max(0, Math.min(vis.length - 1, Math.floor(((dataX - L) / PW) * total)));
+    setCrosshair({ index, x: cx(index, total), y });
+  };
+  const handlePointerUp = (event: React.PointerEvent<SVGSVGElement>) => {
+    if (!drag.current || drag.current.pointerId !== event.pointerId) return;
+    drag.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+  };
+  const handlePointerLeave = () => { if (!drag.current) setCrosshair(null); };
+  const plotTransform = `translate(${(L + R) / 2 + panX} 0) scale(${zoom} 1) translate(${-(L + R) / 2} 0)`;
+  const hoverCandle = crosshair ? vis[crosshair.index] : undefined;
+  const readout = hoverCandle || current;
+  const crosshairPrice = crosshair ? Math.max(def.domain[0], Math.min(def.domain[1], def.domain[1] - ((crosshair.y - TOP) / PH) * (def.domain[1] - def.domain[0]))) : 0;
+  const priceColor = readout ? (readout.c >= readout.o ? GREEN : RED) : MINT;
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full max-w-full select-none" role="img" aria-label="Animated trading chart">
-      <rect width={W} height={H} fill="#0A1522" />
-      <rect x={L} y={TOP} width={PW} height={PH} fill="#0B1118" />
-      {def.candles.length > 0 && yTicks.map((tick, i) => {
-        const y = Y(tick);
-        return (
-          <g key={`y-${i}`}>
-            <line x1={L} x2={R} y1={y} y2={y} stroke="#34404C" strokeOpacity={i === 4 ? 0.7 : 0.55} strokeDasharray="1 4" />
-            <text x={R + 7} y={y} fill="#8994A3" fontSize={8.5} fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace" dominantBaseline="middle">{tick.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</text>
-          </g>
-        );
-      })}
-      {Array.from({ length: 6 }, (_, i) => {
-        const x = L + (PW * i) / 5;
-        return <line key={`x-${i}`} x1={x} x2={x} y1={TOP} y2={BOT} stroke="#34404C" strokeOpacity={0.48} strokeDasharray="1 4" />;
-      })}
-      <line x1={R + 2} x2={R + 2} y1={TOP} y2={BOT} stroke="#34404C" strokeOpacity={0.75} />
-      <line x1={L} x2={W - 5} y1={198} y2={198} stroke="#34404C" strokeOpacity={0.7} />
-      {vis.map((_, i) => hi.has(i) ? <rect key={`hi-${i}`} x={cx(i, total) - bw} y={TOP + 1} width={bw * 2} height={PH - 2} rx={3} fill={MINT} fillOpacity={0.08} /> : null)}
-      {scene.over.filter(o => o.k === 'zone' || o.k === 'band').map((o, i) => <React.Fragment key={`under-${i}`}>{renderOverlay(o)}</React.Fragment>)}
-      {def.lineView ? (
-        <>
-          <polyline points={vis.map((c, i) => `${cx(i, total)},${Y(c.c)}`).join(' ')} fill="none" stroke={MINT} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
-          {vis.map((c, i) => <circle key={i} cx={cx(i, total)} cy={Y(c.c)} r={2.7} fill="#0E1B2A" stroke={MINT} strokeWidth={1.6} />)}
-        </>
-      ) : (
-        vis.map((c, i) => <CandleShape key={i} c={c} x={cx(i, total)} Y={Y} bw={bw} />)
-      )}
-      {current && (
-        <g>
-          <line x1={L} x2={R} y1={Y(current.c)} y2={Y(current.c)} stroke={currentColor} strokeOpacity={0.55} strokeDasharray="3 3" />
-          <rect x={R + 4} y={Y(current.c) - 7} width={W - R - 9} height={14} rx={2} fill={currentColor} />
-          <text x={R + 7} y={Y(current.c)} fill="#FFFFFF" fontSize={7.5} fontWeight={700} fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace" dominantBaseline="middle">{current.c.toFixed(2)}</text>
+    <div className="overflow-hidden bg-white">
+      <div className="flex items-center justify-between border-b border-slate-200 px-3 py-1.5 text-[10px] text-slate-500">
+        <span>{def.candles.length ? `${zoom.toFixed(1)}× · ${def.lineView ? 'Line' : 'Candles'} · 15m` : (lang === 'BM' ? 'Risiko-ganjaran' : 'Risk-to-reward')}</span>
+        <div className="flex items-center gap-1">
+          {total > 0 && <>
+            <button type="button" onClick={() => setZoom(zoom * 0.85)} disabled={zoom <= 0.75} aria-label={lang === 'BM' ? 'Zum keluar' : 'Zoom out'} title={lang === 'BM' ? 'Zum keluar' : 'Zoom out'} className="rounded p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-40"><ZoomOut className="h-3.5 w-3.5" /></button>
+            <button type="button" onClick={() => setZoom(zoom * 1.18)} disabled={zoom >= 3} aria-label={lang === 'BM' ? 'Zum masuk' : 'Zoom in'} title={lang === 'BM' ? 'Zum masuk' : 'Zoom in'} className="rounded p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-40"><ZoomIn className="h-3.5 w-3.5" /></button>
+            <button type="button" onClick={onResetView} aria-label={lang === 'BM' ? 'Reset paparan carta' : 'Reset chart view'} title={lang === 'BM' ? 'Reset paparan' : 'Reset chart view'} className="rounded p-1 text-slate-600 hover:bg-slate-100"><Maximize2 className="h-3.5 w-3.5" /></button>
+          </>}
+        </div>
+      </div>
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        className={`block h-auto w-full max-w-full select-none ${zoom > 1 ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'}`}
+        role="img"
+        aria-label={lang === 'BM' ? 'Carta simulasi interaktif. Skrol untuk zum dan seret untuk gerak.' : 'Interactive illustrative trading chart. Scroll to zoom and drag to pan.'}
+        onWheel={handleWheel}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        onPointerLeave={handlePointerLeave}
+        style={{ touchAction: 'pan-y' }}
+      >
+        <defs>
+          <clipPath id={clipId}><rect x={L} y={TOP} width={PW} height={PH} /></clipPath>
+        </defs>
+        <rect width={W} height={H} fill="#FFFFFF" />
+        {readout && (
+          <text x={L} y={16} fill="#64748B" fontSize={9} fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace">
+            <tspan fill="#334155">O {readout.o.toFixed(2)}</tspan>
+            <tspan dx={10} fill="#334155">H {readout.h.toFixed(2)}</tspan>
+            <tspan dx={10} fill="#334155">L {readout.l.toFixed(2)}</tspan>
+            <tspan dx={10} fill={priceColor}>C {readout.c.toFixed(2)}</tspan>
+          </text>
+        )}
+        {def.candles.length > 0 && yTicks.map((tick, i) => {
+          const y = Y(tick);
+          return (
+            <g key={`y-${i}`}>
+              <text x={R + 7} y={y} fill="#64748B" fontSize={9} fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace" dominantBaseline="middle">{tick.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</text>
+            </g>
+          );
+        })}
+        <line x1={R + 2} x2={R + 2} y1={TOP} y2={BOT} stroke="#CBD5E1" strokeOpacity={0.9} />
+        <line x1={L} x2={W - 5} y1={250} y2={250} stroke="#CBD5E1" strokeOpacity={0.9} />
+        <g clipPath={`url(#${clipId})`} transform={plotTransform}>
+          <rect x={L} y={TOP} width={PW} height={PH} fill="#FFFFFF" />
+          {yTicks.map((tick, i) => <line key={`y-grid-${i}`} x1={L} x2={R} y1={Y(tick)} y2={Y(tick)} stroke="#D7DEE7" strokeOpacity={i === 4 ? 0.9 : 0.75} strokeDasharray="1 4" />)}
+          {Array.from({ length: 7 }, (_, i) => {
+            const x = L + (PW * i) / 6;
+            return <line key={`x-${i}`} x1={x} x2={x} y1={TOP} y2={BOT} stroke="#D7DEE7" strokeOpacity={0.75} strokeDasharray="1 4" />;
+          })}
+          {vis.map((_, i) => hi.has(i) ? <rect key={`hi-${i}`} x={cx(i, total) - bw} y={TOP + 1} width={bw * 2} height={PH - 2} rx={3} fill={MINT} fillOpacity={0.12} /> : null)}
+          {scene.over.filter(o => o.k === 'zone' || o.k === 'band').map((o, i) => <React.Fragment key={`under-${i}`}>{renderOverlay(o)}</React.Fragment>)}
+          {def.lineView ? (
+            <>
+              <polyline points={vis.map((c, i) => `${cx(i, total)},${Y(c.c)}`).join(' ')} fill="none" stroke={MINT} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+              {vis.map((c, i) => <circle key={i} cx={cx(i, total)} cy={Y(c.c)} r={2.7} fill="#FFFFFF" stroke={MINT} strokeWidth={1.6} />)}
+            </>
+          ) : (
+            vis.map((c, i) => <CandleShape key={i} c={c} x={cx(i, total)} Y={Y} bw={bw} />)
+          )}
+          {current && <line x1={L} x2={R} y1={Y(current.c)} y2={Y(current.c)} stroke={currentColor} strokeOpacity={0.55} strokeDasharray="3 3" />}
+          {scene.over.filter(o => o.k !== 'zone' && o.k !== 'band').map((o, i) => <React.Fragment key={`over-${i}`}>{renderOverlay(o)}</React.Fragment>)}
+          {crosshair && <line x1={crosshair.x} x2={crosshair.x} y1={TOP} y2={BOT} stroke="#475569" strokeOpacity={0.75} strokeDasharray="2 3" pointerEvents="none" />}
         </g>
-      )}
-      {scene.over.filter(o => o.k !== 'zone' && o.k !== 'band').map((o, i) => <React.Fragment key={`over-${i}`}>{renderOverlay(o)}</React.Fragment>)}
-      {current && (
-        <text x={L} y={13} fill="#8994A3" fontSize={8} fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace">
-          <tspan fill="#CBD5E1">O {current.o.toFixed(2)}</tspan>
-          <tspan dx={8} fill="#CBD5E1">H {current.h.toFixed(2)}</tspan>
-          <tspan dx={8} fill="#CBD5E1">L {current.l.toFixed(2)}</tspan>
-          <tspan dx={8} fill={currentColor}>C {current.c.toFixed(2)}</tspan>
-        </text>
-      )}
-      {xTicks.map((tick, i) => (
-        <text key={`xt-${i}`} x={tick.x} y={216} textAnchor={i === 0 ? 'start' : i === xTicks.length - 1 ? 'end' : 'middle'} fill="#8994A3" fontSize={8} fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace">{tick.label}</text>
-      ))}
-    </svg>
+        {crosshair && <line x1={L} x2={R} y1={crosshair.y} y2={crosshair.y} stroke="#475569" strokeOpacity={0.75} strokeDasharray="2 3" pointerEvents="none" />}
+        {current && (
+          <g>
+            <rect x={R + 4} y={Y(current.c) - 8} width={W - R - 9} height={16} rx={2} fill={currentColor} />
+            <text x={R + 7} y={Y(current.c)} fill="#FFFFFF" fontSize={8} fontWeight={700} fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace" dominantBaseline="middle">{current.c.toFixed(2)}</text>
+          </g>
+        )}
+        {crosshair && <g pointerEvents="none">
+          <circle cx={crosshair.x} cy={crosshair.y} r={3.5} fill="#FFFFFF" stroke="#334155" strokeWidth={1.2} />
+          <rect x={R + 4} y={crosshair.y - 8} width={W - R - 9} height={16} rx={2} fill="#475569" />
+          <text x={R + 7} y={crosshair.y} fill="#FFFFFF" fontSize={8} fontWeight={700} fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace" dominantBaseline="middle">{crosshairPrice.toFixed(2)}</text>
+        </g>}
+        <text x={L} y={271} fill="#64748B" fontSize={8} fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace">{lang === 'BM' ? 'Awal' : 'Earlier'}</text>
+        <text x={R} y={271} textAnchor="end" fill="#64748B" fontSize={8} fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace">{lang === 'BM' ? 'Terkini' : 'Latest'}</text>
+      </svg>
+    </div>
   );
 }
 
@@ -378,14 +472,23 @@ function buildDef(animation: AnimationKey, mode: ModeKey): Def {
 }
 
 export default function ChartAnimation({ animation, lang }: { animation: AnimationKey; lang: NoteLang }) {
-  const [step, setStep] = useState(0);
+  const [playhead, setPlayhead] = useState(100);
   const [playing, setPlaying] = useState(false);
   const [mode, setMode] = useState<ModeKey>(() => DEFAULT_MODE[animation] || 'default');
+  const [zoom, setZoom] = useState(0.9);
+  const [panX, setPanX] = useState(0);
   const modes = MODES[animation];
   const def = buildDef(animation, mode);
   const total = def.scenes.length;
-  const safeStep = Math.min(step, total - 1);
+  const scenePosition = (playhead / 100) * (total - 1);
+  const safeStep = Math.min(Math.floor(scenePosition), total - 1);
   const scene = def.scenes[safeStep];
+  const progressWithinScene = scenePosition - safeStep;
+  const startVisible = safeStep === 0 ? Math.min(scene.visible, 1) : def.scenes[safeStep - 1].visible;
+  const visible = def.candles.length
+    ? Math.max(1, Math.round(startVisible + (scene.visible - startVisible) * progressWithinScene))
+    : 0;
+  const caption = lang === 'BM' ? scene.bm : scene.en;
   const colorKey = animation === 'rr'
     ? [
       { label: lang === 'BM' ? 'Risiko' : 'Risk', color: RED },
@@ -393,36 +496,36 @@ export default function ChartAnimation({ animation, lang }: { animation: Animati
       { label: lang === 'BM' ? 'Pulang modal' : 'Breakeven', color: AMBER },
     ]
     : [
-      { label: lang === 'BM' ? 'Bullish / TP' : 'Bullish / TP', color: GREEN },
-      { label: lang === 'BM' ? 'Bearish / SL' : 'Bearish / SL', color: RED },
+      { label: lang === 'BM' ? 'Naik / TP' : 'Bullish / TP', color: GREEN },
+      { label: lang === 'BM' ? 'Turun / SL' : 'Bearish / SL', color: RED },
       { label: lang === 'BM' ? 'Entry / zon' : 'Entry / zone', color: MINT },
-      { label: lang === 'BM' ? 'Liquidity' : 'Liquidity', color: BLUE },
-      { label: lang === 'BM' ? 'Aras penting' : 'Key level', color: AMBER },
-      { label: lang === 'BM' ? 'Sesi / reversal' : 'Session / reversal', color: VIOLET },
+      { label: lang === 'BM' ? 'Kecairan' : 'Liquidity', color: BLUE },
+      { label: lang === 'BM' ? 'Aras utama' : 'Key level', color: AMBER },
+      { label: lang === 'BM' ? 'Sesi / pembalikan' : 'Session / reversal', color: VIOLET },
     ];
 
   useEffect(() => {
     setMode(DEFAULT_MODE[animation] || 'default');
-    setStep(0);
+    setPlayhead(100);
     setPlaying(false);
+    setZoom(0.9);
+    setPanX(0);
   }, [animation]);
 
   useEffect(() => {
     if (!playing) return;
-    if (safeStep >= total - 1) { setPlaying(false); return; }
-    const id = window.setTimeout(() => setStep(s => Math.min(s + 1, total - 1)), 3300);
+    if (playhead >= 100) { setPlaying(false); return; }
+    const id = window.setTimeout(() => setPlayhead(value => Math.min(100, value + 2)), 120);
     return () => window.clearTimeout(id);
-  }, [playing, safeStep, total]);
+  }, [playing, playhead]);
 
   const togglePlay = () => {
     if (playing) { setPlaying(false); return; }
-    if (safeStep >= total - 1) setStep(0);
+    if (playhead >= 100) setPlayhead(0);
     setPlaying(true);
   };
-  const go = (delta: number) => { setPlaying(false); setStep(Math.max(0, Math.min(total - 1, safeStep + delta))); };
-  const restart = () => { setPlaying(false); setStep(0); };
-  const changeMode = (next: ModeKey) => { setMode(next); setStep(0); setPlaying(false); };
-  const btn = 'inline-flex h-8 w-8 items-center justify-center rounded-lg border border-navyLine bg-navyCard text-slate-300 transition hover:border-mint/60 hover:text-white disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:border-navyLine disabled:hover:text-slate-300';
+  const restart = () => { setPlaying(false); setPlayhead(0); };
+  const changeMode = (next: ModeKey) => { setMode(next); setPlayhead(100); setPlaying(false); };
 
   return (
     <article className="max-w-full overflow-hidden rounded-2xl border border-navyLine bg-navyCard">
@@ -430,7 +533,7 @@ export default function ChartAnimation({ animation, lang }: { animation: Animati
         <div className="flex min-w-0 items-center gap-2">
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-mint/25 bg-mint/10 text-mint"><LineChartIcon className="h-3.5 w-3.5" /></span>
           <div className="min-w-0">
-            <p className="text-[9.5px] font-semibold uppercase tracking-[0.16em] text-mint/80">{lang === 'BM' ? 'Carta interaktif · simulasi 15m' : 'Interactive chart · illustrative 15m'}</p>
+            <p className="text-[9.5px] font-semibold uppercase tracking-[0.16em] text-mint/80">{lang === 'BM' ? 'Carta replay · simulasi 15m' : 'Chart replay · illustrative 15m'}</p>
             <h4 className="text-[13px] font-semibold leading-snug text-white">{ANIMATION_TITLES[animation][lang]}</h4>
           </div>
         </div>
@@ -442,8 +545,21 @@ export default function ChartAnimation({ animation, lang }: { animation: Animati
           </div>
         )}
       </div>
-      <div className="border-y border-navyLine/70 bg-[#0A1522]"><ChartSvg def={def} scene={scene} /></div>
-      <div className="flex flex-wrap gap-x-3 gap-y-1.5 border-b border-navyLine/70 bg-navyBg px-3.5 py-2 text-[10px] text-slate-400 sm:px-4" aria-label={lang === 'BM' ? 'Petunjuk warna carta' : 'Chart color key'}>
+      <div className="border-y border-slate-200 bg-white">
+        <ChartSvg
+          def={def}
+          scene={scene}
+          sceneIndex={safeStep}
+          visible={visible}
+          zoom={zoom}
+          panX={panX}
+          lang={lang}
+          onZoomChange={setZoom}
+          onPanChange={setPanX}
+          onResetView={() => { setZoom(0.9); setPanX(0); }}
+        />
+      </div>
+      <div className="flex flex-wrap gap-x-3 gap-y-1.5 border-b border-slate-200 bg-white px-3.5 py-2 text-[10px] text-slate-600 sm:px-4" aria-label={lang === 'BM' ? 'Petunjuk warna carta' : 'Chart color key'}>
         {colorKey.map(item => (
           <span key={item.label} className="inline-flex items-center gap-1.5 whitespace-nowrap">
             <span className="h-2 w-2 rounded-full" style={{ backgroundColor: item.color }} />
@@ -451,23 +567,33 @@ export default function ChartAnimation({ animation, lang }: { animation: Animati
           </span>
         ))}
       </div>
-      <div className="px-3.5 pb-3 pt-3 sm:px-4" aria-live="polite">
-        <p className="text-[12.5px] leading-relaxed text-slate-200 sm:text-[13px]">{lang === 'BM' ? scene.bm : scene.en}</p>
+      <div className="px-3.5 pb-3 pt-3 sm:px-4">
+        <p className="text-[12.5px] leading-relaxed text-slate-200 sm:text-[13px]" aria-live="polite">{caption}</p>
       </div>
-      <div className="border-t border-navyLine/70 px-3.5 py-2.5 sm:px-4">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            <button type="button" onClick={restart} className={btn} aria-label="Restart animation" title="Restart"><RotateCcw className="h-3.5 w-3.5" /></button>
-            <button type="button" onClick={() => go(-1)} disabled={safeStep === 0} className={btn} aria-label="Previous step" title="Previous step"><ChevronLeft className="h-4 w-4" /></button>
-            <button type="button" onClick={togglePlay} className="inline-flex h-8 w-9 items-center justify-center rounded-lg bg-mint text-navySidebar transition hover:bg-mintDark" aria-label={playing ? 'Pause animation' : 'Play animation'} title={playing ? 'Pause' : safeStep >= total - 1 ? 'Replay' : 'Play'}>
-              {playing ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+      <div className="border-t border-navyLine/70 px-3.5 py-3 sm:px-4">
+        <label className="sr-only" htmlFor={`replay-${animation}`}>{lang === 'BM' ? 'Seret untuk replay carta' : 'Scrub chart replay'}</label>
+        <input
+          id={`replay-${animation}`}
+          type="range"
+          min="0"
+          max="100"
+          step="0.5"
+          value={playhead}
+          onChange={event => { setPlaying(false); setPlayhead(Number(event.target.value)); }}
+          aria-valuetext={caption}
+          className="h-5 w-full cursor-ew-resize accent-[#089981]"
+        />
+        <div className="mt-1 flex items-center justify-between gap-3">
+          <div className="flex shrink-0 items-center gap-2">
+            <button type="button" onClick={togglePlay} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-mint px-3 text-xs font-semibold text-navySidebar transition hover:bg-mintDark" aria-label={playing ? 'Pause replay' : 'Play replay'}>
+              {playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+              {playing ? (lang === 'BM' ? 'Jeda' : 'Pause') : (lang === 'BM' ? 'Main' : 'Play')}
             </button>
-            <button type="button" onClick={() => go(1)} disabled={safeStep === total - 1} className={btn} aria-label="Next step" title="Next step"><ChevronRight className="h-4 w-4" /></button>
+            <button type="button" onClick={restart} className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-navyLine bg-navyCard text-slate-300 transition hover:border-mint/60 hover:text-white" aria-label={lang === 'BM' ? 'Mula semula replay' : 'Restart replay'} title={lang === 'BM' ? 'Mula semula' : 'Restart'}>
+              <RotateCcw className="h-3.5 w-3.5" />
+            </button>
           </div>
-          <span className="tabular-nums text-[11px] font-semibold text-slate-300">Step {safeStep + 1}/{total}</span>
-        </div>
-        <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-navyLine/70">
-          <div className="h-full rounded-full bg-mint transition-all duration-500" style={{ width: `${((safeStep + 1) / total) * 100}%` }} />
+          <span className="min-w-0 truncate text-right text-[10px] text-slate-500">{lang === 'BM' ? 'Seret bar untuk cari bahagian' : 'Drag the bar to seek'}</span>
         </div>
       </div>
     </article>
