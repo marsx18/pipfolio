@@ -6,6 +6,7 @@ import {
 } from 'recharts';
 import type { Currency, TradingDay } from '../types';
 import type { Setup, SetupStatus } from '../utils/setupDetector';
+import { loadBotSyncSnapshot } from '../utils/botSync';
 import Calendar from './Calendar';
 import {
   MONTHS,
@@ -115,12 +116,35 @@ export default function Overview({
 }: OverviewProps) {
   const [botTracker, setBotTracker] = useState(loadBotTrackerData);
   useEffect(() => {
-    const refresh = () => setBotTracker(loadBotTrackerData());
+    let disposed = false;
+    const refresh = async () => {
+      const localFallback = loadBotTrackerData();
+      setBotTracker(localFallback);
+      try {
+        const snapshot = await loadBotSyncSnapshot();
+        if (disposed || !snapshot.userId) return;
+        if (snapshot.setups.length || snapshot.hasSettings) {
+          setBotTracker({
+            setups: snapshot.setups,
+            settings: {
+              enabled: snapshot.settings?.botEnabled ?? localFallback.settings.enabled,
+              interval: snapshot.settings?.interval ?? localFallback.settings.interval,
+            },
+          });
+        }
+      } catch {
+        if (!disposed) setBotTracker(localFallback);
+      }
+    };
+    void refresh();
     window.addEventListener('storage', refresh);
     window.addEventListener(BOT_DATA_CHANGED_EVENT, refresh);
+    window.addEventListener('focus', refresh);
     return () => {
+      disposed = true;
       window.removeEventListener('storage', refresh);
       window.removeEventListener(BOT_DATA_CHANGED_EVENT, refresh);
+      window.removeEventListener('focus', refresh);
     };
   }, []);
 
