@@ -21,6 +21,7 @@ export interface BotSyncSnapshot {
   setups: Setup[];
   settings: SyncedBotSettings | null;
   hasSettings: boolean;
+  settingsError: string | null;
 }
 
 interface BotSignalRow {
@@ -41,23 +42,22 @@ export async function getBotSyncUserId(): Promise<string | null> {
 
 export async function loadBotSyncSnapshot(userId?: string | null): Promise<BotSyncSnapshot> {
   const currentUserId = userId === undefined ? await getBotSyncUserId() : userId;
-  if (!currentUserId) return { userId: null, setups: [], settings: null, hasSettings: false };
+  if (!currentUserId) return { userId: null, setups: [], settings: null, hasSettings: false, settingsError: null };
 
   const [signalsResult, settingsResult] = await Promise.all([
     supabase.from('bot_signals').select(SIGNAL_SELECT).eq('user_id', currentUserId),
     supabase.from('bot_settings').select('settings').eq('user_id', currentUserId).maybeSingle(),
   ]);
   if (signalsResult.error) throw signalsResult.error;
-  if (settingsResult.error) throw settingsResult.error;
-
   const rows = signalsResult.data as BotSignalRow[] | null;
   return {
     userId: currentUserId,
     setups: (rows ?? [])
       .map(row => row.payload)
       .filter((setup): setup is Setup => Boolean(setup && typeof setup.id === 'string')),
-    settings: settingsResult.data?.settings as SyncedBotSettings | null ?? null,
-    hasSettings: Boolean(settingsResult.data),
+    settings: settingsResult.error ? null : settingsResult.data?.settings as SyncedBotSettings | null ?? null,
+    hasSettings: !settingsResult.error && Boolean(settingsResult.data),
+    settingsError: settingsResult.error?.message ?? null,
   };
 }
 
@@ -87,6 +87,35 @@ export async function upsertBotSettings(userId: string, settings: SyncedBotSetti
     updated_at: new Date().toISOString(),
   }, { onConflict: 'user_id' });
   if (error) throw error;
+}
+
+export function subscribeToBotSync(
+  userId: string,
+  onSignalsChange: () => void,
+  onSettingsChange: () => void,
+  onSubscriptionError: () => void,
+): () => void {
+  const channel = supabase
+    .channel(`bot-sync:${userId}`)
+    .on('postgres_changes', {
+      event: '*',
+      schema: 'public',
+      table: 'bot_signals',
+      filter: `user_id=eq.${userId}`,
+    }, onSignalsChange)
+    .on('postgres_changes', {
+      event: '*',
+      schema: 'public',
+      table: 'bot_settings',
+      filter: `user_id=eq.${userId}`,
+    }, onSettingsChange)
+    .subscribe(status => {
+      if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') onSubscriptionError();
+    });
+
+  return () => {
+    void supabase.removeChannel(channel);
+  };
 }
 
 export function isBotMethod(value: unknown): value is BotMethod {
