@@ -1,0 +1,325 @@
+export type BotMethod = 'FVG' | 'IFVG' | 'MSNR' | 'SBR/RBS' | 'BOS/CHoCH' | 'QM';
+export type BotTimeframe = 'M5' | 'M15' | 'H1' | 'H4';
+export type BotDirection = 'BUY' | 'SELL';
+export type SetupStatus = 'PENDING' | 'ONGOING' | 'TP1 HIT' | 'TP2 HIT' | 'TP3 HIT' | 'CUT LOSS' | 'EXPIRED';
+
+export interface Candle {
+  time: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+}
+
+export interface ConfluenceChecklist {
+  htfBias: boolean;
+  freshZone: boolean;
+  killzone: boolean;
+  rrAtLeast2: boolean;
+  newsClear: boolean;
+}
+
+export interface Setup {
+  id: string;
+  direction: BotDirection;
+  method: BotMethod;
+  timeframe: BotTimeframe;
+  entry: number;
+  sl: number;
+  initialSl: number;
+  tp1: number;
+  tp2: number;
+  tp3: number;
+  confluence: ConfluenceChecklist;
+  status: SetupStatus;
+  createdAt: number;
+  zone?: { low: number; high: number };
+  resultR?: number;
+}
+
+export const BOT_METHODS: BotMethod[] = ['FVG', 'IFVG', 'MSNR', 'SBR/RBS', 'BOS/CHoCH', 'QM'];
+export const BOT_TIMEFRAMES: BotTimeframe[] = ['M5', 'M15', 'H1', 'H4'];
+
+export const timeframeMilliseconds: Record<BotTimeframe, number> = {
+  M5: 5 * 60_000,
+  M15: 15 * 60_000,
+  H1: 60 * 60_000,
+  H4: 4 * 60 * 60_000,
+};
+
+function averageRange(candles: Candle[]): number {
+  const recent = candles.slice(-14);
+  return recent.length ? recent.reduce((sum, candle) => sum + candle.high - candle.low, 0) / recent.length : 1;
+}
+
+function makeSetup(
+  candles: Candle[],
+  timeframe: BotTimeframe,
+  method: BotMethod,
+  direction: BotDirection,
+  entry: number,
+  sl: number,
+  zone?: { low: number; high: number },
+): Setup | null {
+  const last = candles[candles.length - 1];
+  const risk = Math.abs(entry - sl);
+  if (!last || !Number.isFinite(entry) || !Number.isFinite(sl) || risk <= 0.01) return null;
+
+  const htfGroupSize: Record<BotTimeframe, number> = { M5: 3, M15: 4, H1: 4, H4: 6 };
+  const closedCandles = candles.slice(0, -1);
+  const groupedHtfCloses = closedCandles
+    .filter((_, index) => (index + 1) % htfGroupSize[timeframe] === 0)
+    .map(candle => candle.close)
+    .slice(-20);
+  const htfCloses = groupedHtfCloses.length
+    ? groupedHtfCloses
+    : closedCandles.slice(-20).map(candle => candle.close);
+  const mean = htfCloses.reduce((sum, close) => sum + close, 0) / Math.max(1, htfCloses.length);
+  const mytHour = new Date(last.time + 8 * 60 * 60_000).getUTCHours();
+  const killzone = (mytHour >= 15 && mytHour < 18) || (mytHour >= 20 && mytHour < 23);
+  const sign = direction === 'BUY' ? 1 : -1;
+  const roundedEntry = roundPrice(entry);
+  const roundedSl = roundPrice(sl);
+  const riskDistance = Math.abs(roundedEntry - roundedSl);
+
+  return {
+    id: `${method}:${direction}:${last.time}:${Math.round(roundedEntry * 100)}`,
+    direction,
+    method,
+    timeframe,
+    entry: roundedEntry,
+    sl: roundedSl,
+    initialSl: roundedSl,
+    tp1: roundPrice(roundedEntry + sign * riskDistance * 1.5),
+    tp2: roundPrice(roundedEntry + sign * riskDistance * 2.5),
+    tp3: roundPrice(roundedEntry + sign * riskDistance * 3.5),
+    confluence: {
+      htfBias: direction === 'BUY' ? last.close >= mean : last.close <= mean,
+      freshZone: Boolean(zone),
+      killzone,
+      rrAtLeast2: true,
+      newsClear: false,
+    },
+    status: 'PENDING',
+    createdAt: last.time,
+    zone: zone && { low: roundPrice(zone.low), high: roundPrice(zone.high) },
+  };
+}
+
+function roundPrice(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+function detectFvg(candles: Candle[], timeframe: BotTimeframe): Setup | null {
+  if (candles.length < 3) return null;
+  const [first, , third] = candles.slice(-3);
+  const buffer = Math.max(0.12, averageRange(candles) * 0.18);
+  if (first.high < third.low) {
+    const zone = { low: first.high, high: third.low };
+    return makeSetup(candles, timeframe, 'FVG', 'BUY', (zone.low + zone.high) / 2, zone.low - buffer, zone);
+  }
+  if (first.low > third.high) {
+    const zone = { low: third.high, high: first.low };
+    return makeSetup(candles, timeframe, 'FVG', 'SELL', (zone.low + zone.high) / 2, zone.high + buffer, zone);
+  }
+  return null;
+}
+
+function detectIfvg(candles: Candle[], timeframe: BotTimeframe): Setup | null {
+  if (candles.length < 5) return null;
+  const lastIndex = candles.length - 1;
+  const last = candles[lastIndex];
+  const previous = candles[lastIndex - 1];
+  const start = Math.max(0, candles.length - 12);
+  const buffer = Math.max(0.12, averageRange(candles) * 0.18);
+
+  for (let index = lastIndex - 3; index >= start; index -= 1) {
+    const first = candles[index];
+    const third = candles[index + 2];
+    if (first.high < third.low && previous.close >= first.high && last.close < first.high) {
+      const zone = { low: first.high, high: third.low };
+      return makeSetup(candles, timeframe, 'IFVG', 'SELL', last.close, zone.high + buffer, zone);
+    }
+    if (first.low > third.high && previous.close <= first.low && last.close > first.low) {
+      const zone = { low: third.high, high: first.low };
+      return makeSetup(candles, timeframe, 'IFVG', 'BUY', last.close, zone.low - buffer, zone);
+    }
+  }
+  return null;
+}
+
+function detectMsnr(candles: Candle[], timeframe: BotTimeframe): Setup | null {
+  if (candles.length < 2) return null;
+  const previous = candles[candles.length - 2];
+  const last = candles[candles.length - 1];
+  const buffer = Math.max(0.12, averageRange(candles) * 0.18);
+  const previousBull = previous.close >= previous.open;
+  const currentBull = last.close >= last.open;
+
+  if (previousBull && !currentBull) {
+    return makeSetup(candles, timeframe, 'MSNR', 'SELL', previous.close, Math.max(previous.high, last.high) + buffer);
+  }
+  if (!previousBull && currentBull) {
+    return makeSetup(candles, timeframe, 'MSNR', 'BUY', previous.close, Math.min(previous.low, last.low) - buffer);
+  }
+  if (previousBull === currentBull && Math.abs(last.open - previous.close) <= buffer) {
+    return makeSetup(
+      candles,
+      timeframe,
+      'MSNR',
+      currentBull ? 'BUY' : 'SELL',
+      previous.close,
+      currentBull ? Math.min(previous.low, last.low) - buffer : Math.max(previous.high, last.high) + buffer,
+    );
+  }
+  return null;
+}
+
+function detectSbrRbs(candles: Candle[], timeframe: BotTimeframe): Setup | null {
+  if (candles.length < 8) return null;
+  const last = candles[candles.length - 1];
+  const breakout = candles[candles.length - 2];
+  const prior = candles.slice(-8, -3);
+  const resistance = Math.max(...prior.map(candle => candle.high));
+  const support = Math.min(...prior.map(candle => candle.low));
+  const tolerance = Math.max(0.15, averageRange(candles) * 0.2);
+  const buffer = Math.max(0.12, averageRange(candles) * 0.18);
+
+  if (breakout.close > resistance && last.low <= resistance + tolerance && last.close > resistance) {
+    return makeSetup(candles, timeframe, 'SBR/RBS', 'BUY', resistance, Math.min(last.low, resistance) - buffer, { low: resistance - tolerance, high: resistance + tolerance });
+  }
+  if (breakout.close < support && last.high >= support - tolerance && last.close < support) {
+    return makeSetup(candles, timeframe, 'SBR/RBS', 'SELL', support, Math.max(last.high, support) + buffer, { low: support - tolerance, high: support + tolerance });
+  }
+  return null;
+}
+
+function detectStructureBreak(candles: Candle[], timeframe: BotTimeframe): Setup | null {
+  if (candles.length < 8) return null;
+  const last = candles[candles.length - 1];
+  const previous = candles[candles.length - 2];
+  const swing = candles.slice(-8, -1);
+  const high = Math.max(...swing.map(candle => candle.high));
+  const low = Math.min(...swing.map(candle => candle.low));
+  const buffer = Math.max(0.12, averageRange(candles) * 0.18);
+
+  if (last.close > high && previous.close <= high) {
+    return makeSetup(candles, timeframe, 'BOS/CHoCH', 'BUY', last.close, Math.min(last.low, high) - buffer);
+  }
+  if (last.close < low && previous.close >= low) {
+    return makeSetup(candles, timeframe, 'BOS/CHoCH', 'SELL', last.close, Math.max(last.high, low) + buffer);
+  }
+  return null;
+}
+
+function detectQuasimodo(candles: Candle[], timeframe: BotTimeframe): Setup | null {
+  if (candles.length < 8) return null;
+  const left = candles[candles.length - 8];
+  const leftInner = candles[candles.length - 7];
+  const head = candles[candles.length - 6];
+  const rightInner = candles[candles.length - 5];
+  const necklineBars = candles.slice(-4, -2);
+  const bos = candles[candles.length - 2];
+  const retest = candles[candles.length - 1];
+  const necklineHigh = Math.max(...necklineBars.map(candle => candle.high));
+  const necklineLow = Math.min(...necklineBars.map(candle => candle.low));
+  const tolerance = Math.max(0.2, averageRange(candles) * 0.24);
+  const buffer = Math.max(0.12, averageRange(candles) * 0.18);
+
+  const bullishHeadSweep = left.low < leftInner.low && head.low < left.low - tolerance && rightInner.low > head.low;
+  if (
+    bullishHeadSweep && candles[candles.length - 3].close <= necklineHigh && bos.close > necklineHigh &&
+    retest.low <= necklineHigh + tolerance && retest.close > necklineHigh
+  ) {
+    return makeSetup(candles, timeframe, 'QM', 'BUY', necklineHigh, Math.min(head.low, retest.low) - buffer, { low: necklineHigh - tolerance, high: necklineHigh + tolerance });
+  }
+
+  const bearishHeadSweep = left.high > leftInner.high && head.high > left.high + tolerance && rightInner.high < head.high;
+  if (
+    bearishHeadSweep && candles[candles.length - 3].close >= necklineLow && bos.close < necklineLow &&
+    retest.high >= necklineLow - tolerance && retest.close < necklineLow
+  ) {
+    return makeSetup(candles, timeframe, 'QM', 'SELL', necklineLow, Math.max(head.high, retest.high) + buffer, { low: necklineLow - tolerance, high: necklineLow + tolerance });
+  }
+  return null;
+}
+
+export function detectSetups(candles: Candle[], timeframe: BotTimeframe): Setup[] {
+  if (candles.length < 2) return [];
+  const found = [
+    detectFvg(candles, timeframe),
+    detectIfvg(candles, timeframe),
+    detectMsnr(candles, timeframe),
+    detectSbrRbs(candles, timeframe),
+    detectStructureBreak(candles, timeframe),
+    detectQuasimodo(candles, timeframe),
+  ];
+  return found.filter((setup): setup is Setup => setup !== null);
+}
+
+export function updateSetupWithCandle(setup: Setup, candle: Candle, timeframe: BotTimeframe): Setup {
+  if (['TP2 HIT', 'TP3 HIT', 'CUT LOSS', 'EXPIRED'].includes(setup.status)) return setup;
+  if (candle.time - setup.createdAt > timeframeMilliseconds[timeframe] * 96 && setup.status === 'PENDING') {
+    return { ...setup, status: 'EXPIRED' };
+  }
+
+  const isBuy = setup.direction === 'BUY';
+  const touchedEntry = isBuy
+    ? candle.low <= setup.entry && candle.high >= setup.entry
+    : candle.high >= setup.entry && candle.low <= setup.entry;
+  if (setup.status === 'PENDING' && !touchedEntry) return setup;
+  const active = setup.status === 'PENDING' ? { ...setup, status: 'ONGOING' as const } : setup;
+  const stopped = isBuy ? candle.low <= active.sl : candle.high >= active.sl;
+  if (stopped) {
+    const breakeven = active.status === 'TP1 HIT' || active.status === 'TP2 HIT';
+    return { ...active, status: 'CUT LOSS', resultR: breakeven ? 0 : -1 };
+  }
+
+  const hit = (target: number) => isBuy ? candle.high >= target : candle.low <= target;
+  if (hit(active.tp3)) return { ...active, status: 'TP3 HIT', resultR: 3.5 };
+  if (hit(active.tp2)) return { ...active, status: 'TP2 HIT', sl: active.entry, resultR: 2.5 };
+  if (hit(active.tp1)) return { ...active, status: 'TP1 HIT', sl: active.entry };
+  return active;
+}
+
+function hashNoise(index: number, salt: number): number {
+  const value = Math.sin((index + 1) * 127.1 + salt * 311.7) * 43_758.5453;
+  return value - Math.floor(value);
+}
+
+export function nextSimulationCandle(previous: Candle, index: number, timeframe: BotTimeframe): Candle {
+  const drift = Math.sin(index / 8) * 0.18;
+  const gap = index % 19 === 0 ? (Math.floor(index / 19) % 2 === 0 ? 2.4 : -2.4) : 0;
+  const open = previous.close + gap + (hashNoise(index, 1) - 0.5) * 0.24;
+  const close = open + (hashNoise(index, 2) - 0.48) * 1.6 + drift;
+  const wick = 0.25 + hashNoise(index, 3) * 0.7;
+  const interval = timeframeMilliseconds[timeframe];
+  return {
+    time: previous.time + interval,
+    open: roundPrice(open),
+    close: roundPrice(close),
+    high: roundPrice(Math.max(open, close) + wick),
+    low: roundPrice(Math.min(open, close) - wick * (0.7 + hashNoise(index, 4) * 0.5)),
+  };
+}
+
+export function createSimulationCandles(count: number, timeframe: BotTimeframe): Candle[] {
+  const interval = timeframeMilliseconds[timeframe];
+  const now = Math.floor(Date.now() / interval) * interval;
+  let candles: Candle[] = [{
+    time: now - (count - 1) * interval,
+    open: 2648.2,
+    close: 2649.1,
+    high: 2649.8,
+    low: 2647.7,
+  }];
+  for (let index = 1; index < count; index += 1) {
+    candles = [...candles, nextSimulationCandle(candles[candles.length - 1], index, timeframe)];
+  }
+  return candles;
+}
+
+export function mergeSetups(current: Setup[], detected: Setup[]): Setup[] {
+  const known = new Set(current.map(setup => setup.id));
+  return [...current, ...detected.filter(setup => !known.has(setup.id))].slice(-500);
+}

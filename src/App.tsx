@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   LayoutDashboard, BookOpenCheck, BarChart3, Library, Calculator as CalculatorIcon,
-  Plus, Download, LogOut, Menu, X, ShieldAlert, Upload, ChevronDown
+  Plus, Download, LogOut, Menu, X, ShieldAlert, Upload, ChevronDown, Bot
 } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from './lib/supabase';
 import { DEFAULT_NOTES, CHECKLIST_ITEMS } from './data/defaultNotes';
@@ -12,11 +12,12 @@ import Journal from './components/Journal';
 import Analytics from './components/Analytics';
 import Notes from './components/Notes';
 import Calculator from './components/Calculator';
+import EntryBot from './components/EntryBot';
 import ProfileModal from './components/ProfileModal';
 import MT5ImportModal from './components/MT5ImportModal';
 import { NOTE_CATS, computeStats, fmtMonthShort, type StrategyRow } from './components/shared';
 
-type Tab = 'dashboard' | 'journal' | 'analytics' | 'notes' | 'calculator';
+type Tab = 'dashboard' | 'entry-bot' | 'journal' | 'analytics' | 'notes' | 'calculator';
 
 export default function App() {
   const [session, setSession] = useState<any>(null);
@@ -521,6 +522,7 @@ VITE_SUPABASE_ANON_KEY=YOUR_ANON_PUBLIC_KEY`}</pre>
 
   const navItems: { id: Tab; label: string; icon: React.ReactNode }[] = [
     { id: 'dashboard', label: 'Overview', icon: <LayoutDashboard className="h-4 w-4" /> },
+    { id: 'entry-bot', label: 'Entry Bot', icon: <Bot className="h-4 w-4" /> },
     { id: 'journal', label: 'Daily Journal', icon: <BookOpenCheck className="h-4 w-4" /> },
     { id: 'analytics', label: 'Analytics', icon: <BarChart3 className="h-4 w-4" /> },
     { id: 'notes', label: 'Knowledge Base', icon: <Library className="h-4 w-4" /> },
@@ -638,6 +640,8 @@ VITE_SUPABASE_ANON_KEY=YOUR_ANON_PUBLIC_KEY`}</pre>
               openEditEntry={openEditEntry}
             />
           )}
+
+          {tab === 'entry-bot' && <EntryBot />}
 
           {tab === 'journal' && (
             <Journal
