@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   LayoutDashboard, BookOpenCheck, BarChart3, Library, Calculator as CalculatorIcon,
-  Plus, Download, LogOut, Menu, X, ShieldAlert, Upload, ChevronDown, Bot
+  Plus, Download, LogOut, Menu, X, ShieldAlert, Upload, ChevronDown, Bot, Eye, EyeOff
 } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from './lib/supabase';
 import { DEFAULT_NOTES, CHECKLIST_ITEMS } from './data/defaultNotes';
@@ -23,9 +23,12 @@ export default function App() {
   const [session, setSession] = useState<any>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
+  const [authSubmitting, setAuthSubmitting] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [signupName, setSignupName] = useState('');
+  const [welcomeSplash, setWelcomeSplash] = useState<{ name: string; signup: boolean } | null>(null);
   const [profileModal, setProfileModal] = useState(false);
   const [editProfileName, setEditProfileName] = useState('');
   const [mt5Modal, setMt5Modal] = useState(false);
@@ -38,6 +41,7 @@ export default function App() {
   const [mt5Importing, setMt5Importing] = useState(false);
   const [authMsg, setAuthMsg] = useState('');
   const [authErr, setAuthErr] = useState('');
+  const [resettingPassword, setResettingPassword] = useState(false);
 
   const [tab, setTab] = useState<Tab>('dashboard');
   const [entryBotMounted, setEntryBotMounted] = useState(false);
@@ -116,6 +120,16 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!welcomeSplash) return;
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const timer = window.setTimeout(() => {
+      setWelcomeSplash(null);
+      setTab('dashboard');
+    }, reducedMotion ? 120 : 1000);
+    return () => window.clearTimeout(timer);
+  }, [welcomeSplash]);
+
+  useEffect(() => {
     if (session?.user?.id) loadUserData(session.user.id);
   }, [session?.user?.id]);
 
@@ -151,20 +165,64 @@ export default function App() {
   async function handleAuth(e: React.FormEvent) {
     e.preventDefault();
     setAuthErr(''); setAuthMsg('');
-    if (authMode === 'login') {
-      const { error } = await supabase.auth.signInWithPassword({ email, password });
-      if (error) setAuthErr(error.message);
-    } else {
-      const cleanName = signupName.trim();
-      const { error } = await supabase.auth.signUp({
-        email,
-        password,
-        options: { data: { display_name: cleanName } },
-      });
-      if (error) setAuthErr(error.message);
-      else setAuthMsg('Account created! If email confirmation is enabled, check your inbox, otherwise switch to Sign In.');
+    setAuthSubmitting(true);
+    try {
+      if (authMode === 'login') {
+        const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+        if (error) setAuthErr(error.message);
+        else if (data.session) {
+          const displayName = (data.user.user_metadata?.display_name || '').trim() || data.user.email?.split('@')[0] || 'Trader';
+          setWelcomeSplash({ name: displayName, signup: false });
+        }
+      } else {
+        const cleanName = signupName.trim();
+        const { data, error } = await supabase.auth.signUp({
+          email,
+          password,
+          options: { data: { display_name: cleanName } },
+        });
+        if (error) setAuthErr(error.message);
+        else if (data.session) {
+          setWelcomeSplash({ name: cleanName || 'Trader', signup: true });
+        } else {
+          setAuthMsg('Your account is ready. Check your email to confirm your address, then sign in.');
+        }
+      }
+    } finally {
+      setAuthSubmitting(false);
     }
   }
+
+  async function handlePasswordReset() {
+    setAuthErr('');
+    setAuthMsg('');
+    if (!email.trim()) {
+      setAuthErr('Enter your email address above and we’ll send you a reset link.');
+      return;
+    }
+    setResettingPassword(true);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+        redirectTo: window.location.origin,
+      });
+      if (error) setAuthErr('We couldn’t send the reset email. Check the address and try again.');
+      else setAuthMsg('If an account exists for that email, a password reset link is on its way.');
+    } catch {
+      setAuthErr('We couldn’t send the reset email right now. Please try again in a moment.');
+    } finally {
+      setResettingPassword(false);
+    }
+  }
+
+  const passwordStrength = (() => {
+    if (!password) return 0;
+    return [
+      password.length >= 8,
+      /[A-Z]/.test(password) && /[a-z]/.test(password),
+      /\d/.test(password),
+      /[^A-Za-z0-9]/.test(password),
+    ].filter(Boolean).length;
+  })();
 
   async function saveProfileName(e: React.FormEvent) {
     e.preventDefault();
@@ -485,42 +543,84 @@ VITE_SUPABASE_ANON_KEY=YOUR_ANON_PUBLIC_KEY`}</pre>
     return <div className="min-h-screen flex items-center justify-center bg-navyBg text-slate-400 text-sm">Loading Pipfolio...</div>;
   }
 
-  // ---------- Clean Auth Screen ----------
-  if (!session) {
+  if (welcomeSplash) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-navyBg p-4">
-        <div className="w-full max-w-md rounded-2xl border border-navyLine bg-navyCard p-6 sm:p-8 shadow-2xl space-y-5">
-          <div>
-            <h1 className="text-2xl font-bold text-white tracking-tight">Pip<span className="text-mint">folio</span></h1>
-            <p className="text-sm text-slate-400 mt-1">Sign in to sync your trades &amp; notes securely.</p>
+      <div className="auth-splash" role="status" aria-live="polite">
+        <div className="auth-splash-content">
+          <img src="/favicon.svg?v=3" alt="" className="auth-brand-icon" />
+          <div className="text-center">
+            <p className="text-xs font-semibold uppercase tracking-[0.24em] text-mint">Pipfolio</p>
+            <h1 className="mt-2 text-2xl font-semibold text-white sm:text-3xl">
+              {welcomeSplash.signup ? 'Welcome' : 'Welcome back'}, {welcomeSplash.name}
+            </h1>
           </div>
-          <div className="grid grid-cols-2 rounded-lg bg-navyBg p-1 border border-navyLine">
-            <button type="button" onClick={() => setAuthMode('login')} className={`rounded-md py-1.5 text-sm font-medium transition ${authMode === 'login' ? 'bg-mint text-navySidebar font-semibold' : 'text-slate-400'}`}>Sign In</button>
-            <button type="button" onClick={() => setAuthMode('signup')} className={`rounded-md py-1.5 text-sm font-medium transition ${authMode === 'signup' ? 'bg-mint text-navySidebar font-semibold' : 'text-slate-400'}`}>Create Account</button>
+          <div className="auth-progress-track" aria-hidden="true"><span /></div>
+        </div>
+      </div>
+    );
+  }
+
+  // ---------- Clean Auth Screen ----------
+  if (!session || authSubmitting) {
+    return (
+      <main className="auth-screen">
+        <div className="auth-grid" aria-hidden="true" />
+        <div className="auth-glow" aria-hidden="true" />
+        <section className="auth-card">
+          <header className="flex items-center gap-4">
+            <img src="/favicon.svg?v=3" alt="" className="auth-brand-icon" />
+            <div>
+              <h1 className="text-2xl font-bold text-white tracking-tight">Pip<span className="text-mint">folio</span></h1>
+              <p className="text-sm text-slate-400 mt-1">Sign in to sync your trades &amp; notes securely.</p>
+            </div>
+          </header>
+          <div className="grid grid-cols-2 rounded-xl bg-navyBg/80 p-1 border border-navyLine">
+            <button type="button" onClick={() => { setAuthMode('login'); setAuthErr(''); setAuthMsg(''); }} className={`min-h-11 rounded-lg text-sm font-medium transition ${authMode === 'login' ? 'bg-mint text-navySidebar font-semibold' : 'text-slate-400 hover:text-white'}`}>Sign In</button>
+            <button type="button" onClick={() => { setAuthMode('signup'); setAuthErr(''); setAuthMsg(''); }} className={`min-h-11 rounded-lg text-sm font-medium transition ${authMode === 'signup' ? 'bg-mint text-navySidebar font-semibold' : 'text-slate-400 hover:text-white'}`}>Create Account</button>
           </div>
-          <form onSubmit={handleAuth} className="space-y-3.5">
+          <form onSubmit={handleAuth} className="space-y-4">
             {authMode === 'signup' && (
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Name</label>
-                <input type="text" required value={signupName} onChange={e => setSignupName(e.target.value)} className="w-full rounded-lg border border-navyLine bg-navyBg px-3 py-2 text-sm text-white focus:border-mint focus:outline-none" placeholder="e.g. Ammar" />
+                <label htmlFor="auth-name" className="block text-xs text-slate-400 mb-1.5">Name</label>
+                <input id="auth-name" type="text" autoComplete="name" required value={signupName} onChange={e => setSignupName(e.target.value)} className="auth-input" placeholder="Your name" />
               </div>
             )}
             <div>
-              <label className="block text-xs text-slate-400 mb-1">Email</label>
-              <input type="email" required value={email} onChange={e => setEmail(e.target.value)} className="w-full rounded-lg border border-navyLine bg-navyBg px-3 py-2 text-sm text-white focus:border-mint focus:outline-none" placeholder="you@example.com" />
+              <label htmlFor="auth-email" className="block text-xs text-slate-400 mb-1.5">Email</label>
+              <input id="auth-email" type="email" autoComplete="email" required value={email} onChange={e => setEmail(e.target.value)} className="auth-input" placeholder="you@example.com" />
             </div>
             <div>
-              <label className="block text-xs text-slate-400 mb-1">Password</label>
-              <input type="password" required minLength={6} value={password} onChange={e => setPassword(e.target.value)} className="w-full rounded-lg border border-navyLine bg-navyBg px-3 py-2 text-sm text-white focus:border-mint focus:outline-none" placeholder="Min. 6 characters" />
+              <div className="mb-1.5 flex items-center justify-between">
+                <label htmlFor="auth-password" className="block text-xs text-slate-400">Password</label>
+                {authMode === 'login' && (
+                  <button type="button" onClick={handlePasswordReset} disabled={resettingPassword} className="min-h-11 px-1 text-xs font-medium text-mint transition hover:text-white disabled:opacity-60">
+                    {resettingPassword ? 'Sending…' : 'Forgot password?'}
+                  </button>
+                )}
+              </div>
+              <div className="relative">
+                <input id="auth-password" type={showPassword ? 'text' : 'password'} autoComplete={authMode === 'login' ? 'current-password' : 'new-password'} required minLength={6} value={password} onChange={e => setPassword(e.target.value)} className="auth-input pr-12" placeholder="Min. 6 characters" />
+                <button type="button" onClick={() => setShowPassword(value => !value)} aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword} className="absolute inset-y-0 right-1 flex min-h-11 min-w-11 items-center justify-center rounded-lg text-slate-400 transition hover:text-white">
+                  {showPassword ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
+                </button>
+              </div>
+              {authMode === 'signup' && (
+                <div className="mt-2.5" aria-label={`Password strength ${passwordStrength} of 4`}>
+                  <div className="flex gap-1" aria-hidden="true">
+                    {[0, 1, 2, 3].map(index => <span key={index} className={`h-1 flex-1 rounded-full transition-colors ${index < passwordStrength ? (passwordStrength >= 3 ? 'bg-mint' : 'bg-amber-400') : 'bg-navyLine'}`} />)}
+                  </div>
+                  <p className="mt-1 text-[10px] text-slate-500">{password ? (passwordStrength >= 3 ? 'Strong password' : 'Use 8+ characters with a mix of letters, numbers, and symbols') : 'Password strength'}</p>
+                </div>
+              )}
             </div>
             {authErr && <div className="rounded-lg border border-loss/40 bg-loss/10 px-3 py-2 text-xs text-red-200">{authErr}</div>}
             {authMsg && <div className="rounded-lg border border-mint/40 bg-mint/10 px-3 py-2 text-xs text-teal-200">{authMsg}</div>}
-            <button type="submit" className="w-full rounded-lg bg-mint py-2.5 text-sm font-semibold text-navySidebar hover:bg-mintDark transition">
-              {authMode === 'login' ? 'Sign In' : 'Create Account'}
+            <button type="submit" disabled={authSubmitting} className="min-h-11 w-full rounded-lg bg-mint px-4 text-sm font-semibold text-navySidebar hover:bg-mintDark transition disabled:cursor-wait disabled:opacity-70">
+              {authSubmitting ? 'Please wait…' : authMode === 'login' ? 'Sign In' : 'Create Account'}
             </button>
           </form>
-        </div>
-      </div>
+        </section>
+      </main>
     );
   }
 
@@ -574,7 +674,7 @@ VITE_SUPABASE_ANON_KEY=YOUR_ANON_PUBLIC_KEY`}</pre>
   );
 
   return (
-    <div className="flex min-h-screen bg-navyBg">
+    <div className="auth-main-enter flex min-h-screen bg-navyBg">
       <aside className="hidden lg:flex lg:w-60 lg:flex-col lg:fixed lg:inset-y-0 border-r border-navyLine bg-navySidebar z-30">
         <SidebarInner />
       </aside>

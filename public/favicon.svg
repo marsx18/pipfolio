@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#0A1522" />
-  <rect x="3" y="3" width="58" height="58" rx="12" fill="none" stroke="#52D1B8" stroke-opacity="0.35" stroke-width="2" />
-  <text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="#52D1B8" font-family="system-ui, -apple-system, sans-serif" font-size="38" font-weight="800">P</text>
+  <rect width="64" height="64" rx="16" fill="#0A1522"/>
+  <rect x="7" y="7" width="50" height="50" rx="15" fill="#112235" stroke="#52D1B8" stroke-width="1.5"/>
+  <path d="M17 39h7c4 0 5-11 10-11s6 9 10 9 5-12 9-16" fill="none" stroke="#52D1B8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
