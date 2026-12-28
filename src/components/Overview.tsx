@@ -1,9 +1,11 @@
+import { useEffect, useState } from 'react';
 import { TrendingUp, TrendingDown, BarChart2, PieChart } from 'lucide-react';
 import {
   ResponsiveContainer, AreaChart, Area, BarChart, Bar, XAxis, YAxis,
   CartesianGrid, Tooltip, Cell, ReferenceLine
 } from 'recharts';
 import type { Currency, TradingDay } from '../types';
+import type { Setup, SetupStatus } from '../utils/setupDetector';
 import Calendar from './Calendar';
 import {
   MONTHS,
@@ -14,6 +16,61 @@ import {
   type DailyChartPoint,
   type DashboardStats,
 } from './shared';
+
+const BOT_SETUPS_STORAGE_KEY = 'pipfolio.entry-bot.setups.v1';
+const BOT_SETTINGS_STORAGE_KEY = 'pipfolio.entry-bot.settings.v1';
+const BOT_DATA_CHANGED_EVENT = 'pipfolio:bot-data-changed';
+type BotScanInterval = 'manual' | '15m' | '30m';
+
+interface StoredBotSettings {
+  enabled: boolean;
+  interval: BotScanInterval;
+}
+
+interface BotTrackerData {
+  setups: Setup[];
+  settings: StoredBotSettings;
+}
+
+function isPaperSetup(value: unknown): value is Setup {
+  if (!value || typeof value !== 'object') return false;
+  const setup = value as Partial<Setup>;
+  return typeof setup.id === 'string' &&
+    typeof setup.method === 'string' &&
+    typeof setup.timeframe === 'string' &&
+    typeof setup.entry === 'number' &&
+    typeof setup.createdAt === 'number' &&
+    typeof setup.status === 'string';
+}
+
+function loadBotTrackerData(): BotTrackerData {
+  const defaults: BotTrackerData = {
+    setups: [],
+    settings: { enabled: false, interval: '15m' },
+  };
+  try {
+    const rawSetups = window.localStorage.getItem(BOT_SETUPS_STORAGE_KEY);
+    const parsedSetups: unknown = rawSetups ? JSON.parse(rawSetups) : [];
+    const rawSettings = window.localStorage.getItem(BOT_SETTINGS_STORAGE_KEY);
+    const parsedSettings: unknown = rawSettings ? JSON.parse(rawSettings) : {};
+    const settings = parsedSettings && typeof parsedSettings === 'object'
+      ? parsedSettings as Partial<StoredBotSettings>
+      : {};
+    return {
+      setups: Array.isArray(parsedSetups) ? parsedSetups.filter(isPaperSetup) : [],
+      settings: {
+        enabled: settings.enabled === true,
+        interval: settings.interval === 'manual' || settings.interval === '30m' ? settings.interval : '15m',
+      },
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+function statusIsClosed(status: SetupStatus): boolean {
+  return status === 'TP2 HIT' || status === 'TP3 HIT' || status === 'CUT LOSS';
+}
 
 interface OverviewProps {
   selectedMonth: number;
@@ -33,6 +90,7 @@ interface OverviewProps {
   allowMultiSession: boolean;
   openNewEntry: (prefillDate?: string) => void;
   openEditEntry: (rec: TradingDay) => void;
+  onOpenEntryBot: () => void;
 }
 
 export default function Overview({
@@ -53,7 +111,41 @@ export default function Overview({
   allowMultiSession,
   openNewEntry,
   openEditEntry,
+  onOpenEntryBot,
 }: OverviewProps) {
+  const [botTracker, setBotTracker] = useState(loadBotTrackerData);
+  useEffect(() => {
+    const refresh = () => setBotTracker(loadBotTrackerData());
+    window.addEventListener('storage', refresh);
+    window.addEventListener(BOT_DATA_CHANGED_EVENT, refresh);
+    return () => {
+      window.removeEventListener('storage', refresh);
+      window.removeEventListener(BOT_DATA_CHANGED_EVENT, refresh);
+    };
+  }, []);
+
+  const paperSetups = botTracker.setups;
+  const paperWins = paperSetups.filter(setup => setup.status === 'TP2 HIT' || setup.status === 'TP3 HIT').length;
+  const paperLosses = paperSetups.filter(setup => setup.status === 'CUT LOSS' && (setup.resultR ?? -1) < 0).length;
+  const paperBreakeven = paperSetups.filter(setup => setup.status === 'CUT LOSS' && setup.resultR === 0).length;
+  const closedSetups = paperSetups.filter(setup => statusIsClosed(setup.status) && typeof setup.resultR === 'number');
+  const totalR = closedSetups.reduce((sum, setup) => sum + (setup.resultR ?? 0), 0);
+  const paperWinRate = paperWins + paperLosses + paperBreakeven
+    ? paperWins / (paperWins + paperLosses + paperBreakeven) * 100
+    : 0;
+  const bestBy = (key: 'method' | 'timeframe') => {
+    const groups = new Map<string, { wins: number; closed: number }>();
+    closedSetups.forEach(setup => {
+      const current = groups.get(setup[key]) ?? { wins: 0, closed: 0 };
+      current.closed += 1;
+      if (setup.status === 'TP2 HIT' || setup.status === 'TP3 HIT') current.wins += 1;
+      groups.set(setup[key], current);
+    });
+    const best = [...groups.entries()].sort((a, b) =>
+      (b[1].wins / b[1].closed) - (a[1].wins / a[1].closed) || b[1].closed - a[1].closed,
+    )[0];
+    return best ? `${best[0]} (${(best[1].wins / best[1].closed * 100).toFixed(0)}%)` : '—';
+  };
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -112,6 +204,7 @@ export default function Overview({
       </div>
 
       {dashSub === 'perf' && (
+        <div className="space-y-4">
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
           <div className="xl:col-span-7 min-w-0 rounded-2xl border border-navyLine bg-navyCard p-4 sm:p-5">
             <div className="flex items-center justify-between gap-2 mb-3">
@@ -171,6 +264,36 @@ export default function Overview({
               <div className="flex justify-between"><span className="text-slate-400">Margin Calls</span><span className={`font-semibold tabular ${stats.marginCalls > 0 ? 'text-loss' : 'text-mint'}`}>{stats.marginCalls}</span></div>
             </div>
           </div>
+        </div>
+        <section className="rounded-2xl border border-navyLine bg-navyCard p-4 sm:p-5">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm sm:text-base font-semibold text-white">Entry Bot Tracker</h2>
+              <p className="mt-1 text-[10px] text-slate-500">Paper Mode · Separate from Journal</p>
+            </div>
+            <button type="button" onClick={onOpenEntryBot} className="rounded-lg border border-mint/30 bg-mint/10 px-3 py-1.5 text-xs font-semibold text-mint transition hover:bg-mint/20">Open Entry Bot</button>
+          </div>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-6">
+            {[
+              ['Bot Status', botTracker.settings.enabled ? `ON · ${botTracker.settings.interval}` : 'OFF', botTracker.settings.enabled ? 'text-profit' : 'text-slate-300'],
+              ['Total Setups', String(paperSetups.length), 'text-white'],
+              ['Ongoing', String(paperSetups.filter(setup => ['PENDING', 'ONGOING', 'TP1 HIT'].includes(setup.status)).length), 'text-amber-300'],
+              ['Wins', String(paperWins), 'text-profit'],
+              ['Losses', String(paperLosses), 'text-loss'],
+              ['Breakeven', String(paperBreakeven), 'text-slate-300'],
+              ['Win %', `${paperWinRate.toFixed(1)}%`, 'text-mint'],
+              ['Expectancy (R)', closedSetups.length ? `${(totalR / closedSetups.length >= 0 ? '+' : '')}${(totalR / closedSetups.length).toFixed(2)}R` : '0.00R', 'text-mint'],
+              ['Total R', `${totalR >= 0 ? '+' : ''}${totalR.toFixed(2)}R`, totalR >= 0 ? 'text-profit' : 'text-loss'],
+              ['Best Method', bestBy('method'), 'text-slate-200'],
+              ['Best Timeframe', bestBy('timeframe'), 'text-slate-200'],
+            ].map(([label, value, color]) => (
+              <div key={label} className="min-w-0 rounded-xl border border-navyLine bg-navyBg/70 px-3 py-2">
+                <div className="truncate text-[10px] text-slate-500">{label}</div>
+                <div className={`mt-1 truncate text-sm font-semibold tabular-nums ${color}`}>{value}</div>
+              </div>
+            ))}
+          </div>
+        </section>
         </div>
       )}
 

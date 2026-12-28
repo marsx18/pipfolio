@@ -2,6 +2,7 @@ export type BotMethod = 'FVG' | 'IFVG' | 'MSNR' | 'SBR/RBS' | 'BOS/CHoCH' | 'QM'
 export type BotTimeframe = 'M5' | 'M15' | 'H1' | 'H4';
 export type BotDirection = 'BUY' | 'SELL';
 export type SetupStatus = 'PENDING' | 'ONGOING' | 'TP1 HIT' | 'TP2 HIT' | 'TP3 HIT' | 'CUT LOSS' | 'EXPIRED';
+export type SetupFeedMode = 'LIVE' | 'SIMULATION';
 
 export interface Candle {
   time: number;
@@ -35,6 +36,7 @@ export interface Setup {
   createdAt: number;
   zone?: { low: number; high: number };
   resultR?: number;
+  feedMode?: SetupFeedMode;
 }
 
 export interface SetupDetectionOptions {
