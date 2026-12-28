@@ -43,6 +43,8 @@ export interface SetupDetectionOptions {
   minConfluence?: 3 | 4 | 5;
   newsClearConfirmed?: boolean;
   enabledMethods?: BotMethod[];
+  allowedDirections?: BotDirection[];
+  scanBaselineMs?: number;
   entryTimeframes?: BotTimeframe[];
   existingSetups?: Setup[];
   cooldownBars?: number;
@@ -116,6 +118,8 @@ function makeSetup(
   const roundedSl = roundPrice(adjustedSl);
   const riskDistance = Math.abs(roundedEntry - roundedSl);
   if (riskDistance < STOP_DISTANCE[timeframe].min || riskDistance > STOP_DISTANCE[timeframe].max) return null;
+  if (!zone || roundedEntry < zone.low || roundedEntry > zone.high) return null;
+  if (direction === 'BUY' ? roundedEntry >= last.close - 0.5 : roundedEntry <= last.close + 0.5) return null;
 
   return {
     id: `${method}:${direction}:${last.time}:${Math.round(roundedEntry * 100)}`,
@@ -173,11 +177,11 @@ function detectIfvg(candles: Candle[], timeframe: BotTimeframe): Setup | null {
     const third = candles[index + 2];
     if (first.high < third.low && previous.close >= first.high && last.close < first.high) {
       const zone = { low: first.high, high: third.low };
-      return makeSetup(candles, timeframe, 'IFVG', 'SELL', last.close, zone.high + buffer, zone);
+      return makeSetup(candles, timeframe, 'IFVG', 'SELL', zone.low, zone.high + buffer, zone);
     }
     if (first.low > third.high && previous.close <= first.low && last.close > first.low) {
       const zone = { low: third.high, high: first.low };
-      return makeSetup(candles, timeframe, 'IFVG', 'BUY', last.close, zone.low - buffer, zone);
+      return makeSetup(candles, timeframe, 'IFVG', 'BUY', zone.high, zone.low - buffer, zone);
     }
   }
   return null;
@@ -238,12 +242,13 @@ function detectStructureBreak(candles: Candle[], timeframe: BotTimeframe): Setup
   const high = Math.max(...swing.map(candle => candle.high));
   const low = Math.min(...swing.map(candle => candle.low));
   const buffer = Math.max(0.12, averageTrueRange(candles) * 0.18);
+  const tolerance = Math.max(0.15, averageTrueRange(candles) * 0.2);
 
   if (last.close > high && previous.close <= high) {
-    return makeSetup(candles, timeframe, 'BOS/CHoCH', 'BUY', last.close, Math.min(last.low, high) - buffer);
+    return makeSetup(candles, timeframe, 'BOS/CHoCH', 'BUY', high, Math.min(last.low, high) - buffer, { low: high - tolerance, high: high + tolerance });
   }
   if (last.close < low && previous.close >= low) {
-    return makeSetup(candles, timeframe, 'BOS/CHoCH', 'SELL', last.close, Math.max(last.high, low) + buffer);
+    return makeSetup(candles, timeframe, 'BOS/CHoCH', 'SELL', low, Math.max(last.high, low) + buffer, { low: low - tolerance, high: low + tolerance });
   }
   return null;
 }
@@ -286,6 +291,8 @@ export function detectSetups(
   options: SetupDetectionOptions = {},
 ): Setup[] {
   if (candles.length < 2 || (options.entryTimeframes && !options.entryTimeframes.includes(timeframe))) return [];
+  const last = candles[candles.length - 1];
+  if (options.scanBaselineMs !== undefined && last.time + timeframeMilliseconds[timeframe] <= options.scanBaselineMs) return [];
   const candidates = [
     detectFvg(candles, timeframe),
     detectIfvg(candles, timeframe),
@@ -299,6 +306,7 @@ export function detectSetups(
       confluence: { ...setup.confluence, newsClear: options.newsClearConfirmed ?? false },
     }))
     .filter(setup => !options.enabledMethods || options.enabledMethods.includes(setup.method))
+    .filter(setup => !options.allowedDirections || options.allowedDirections.includes(setup.direction))
     .filter(setup => Object.values(setup.confluence).filter(Boolean).length >= (options.minConfluence ?? 4))
     .sort((a, b) => Object.values(b.confluence).filter(Boolean).length - Object.values(a.confluence).filter(Boolean).length);
 
@@ -336,16 +344,21 @@ export function detectSetups(
 
 export function updateSetupWithCandle(setup: Setup, candle: Candle, timeframe: BotTimeframe): Setup {
   if (['TP2 HIT', 'TP3 HIT', 'CUT LOSS', 'EXPIRED'].includes(setup.status)) return setup;
-  if (candle.time - setup.createdAt > timeframeMilliseconds[timeframe] * 96 && setup.status === 'PENDING') {
-    return { ...setup, status: 'EXPIRED' };
+  const isBuy = setup.direction === 'BUY';
+  if (setup.status === 'PENDING') {
+    const interval = timeframeMilliseconds[timeframe];
+    if (candle.time <= setup.createdAt) return setup;
+    const risk = Math.abs(setup.entry - setup.initialSl);
+    const touchedEntry = isBuy
+      ? candle.low <= setup.entry && candle.high >= setup.entry
+      : candle.high >= setup.entry && candle.low <= setup.entry;
+    const movedOneR = isBuy ? candle.high >= setup.entry + risk : candle.low <= setup.entry - risk;
+    if (candle.time - setup.createdAt > interval * 12 || (!touchedEntry && movedOneR)) {
+      return { ...setup, status: 'EXPIRED' };
+    }
+    if (!touchedEntry) return setup;
   }
 
-  const isBuy = setup.direction === 'BUY';
-  const touchedEntry = isBuy
-    ? candle.low <= setup.entry && candle.high >= setup.entry
-    : candle.high >= setup.entry && candle.low <= setup.entry;
-  const hasRProgress = candle.close !== setup.entry;
-  if (setup.status === 'PENDING' && !touchedEntry && !hasRProgress) return setup;
   const active = setup.status === 'PENDING' ? { ...setup, status: 'ONGOING' as const } : setup;
   const stopped = isBuy ? candle.low <= active.sl : candle.high >= active.sl;
   if (stopped) {
