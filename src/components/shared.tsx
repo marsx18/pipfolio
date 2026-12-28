@@ -62,7 +62,7 @@ export function fmtMoney(uscVal: number, cur: Currency, withSign = true): string
     const abs = Math.abs(raw);
     return `${sign}${abs.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} USC`;
   }
-  return `${sign}$${(Math.round(Math.abs(raw) * 100) / 100).toFixed(2)}`;
+  return `${sign}$${(Math.round(Math.abs(Number(uscVal || 0))) / 100).toFixed(2)}`;
 }
 
 export function fmtDisplayMoney(val: number, cur: Currency, withSign = true): string {

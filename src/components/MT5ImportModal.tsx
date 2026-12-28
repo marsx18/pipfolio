@@ -1,5 +1,5 @@
 import React from 'react';
-import { X, Upload, ShieldAlert } from 'lucide-react';
+import { X, Upload, ShieldAlert, ChevronDown } from 'lucide-react';
 import type { ParsedMT5Day } from '../utils/mt5Parser';
 import type { Currency } from '../types';
 import { fmtMoney } from './shared';
@@ -66,16 +66,19 @@ export default function MT5ImportModal({
           </div>
           <div>
             <label className="block text-xs text-slate-400 mb-1">MT5 Server → Malaysia Time (MYT)</label>
+            <div className="relative">
             <select value={mt5Offset} onChange={e => {
               const val = Number(e.target.value);
               setMt5Offset(val);
               if (mt5RawText) runMt5Parse(mt5RawText, mt5FileName, mt5Unit, val);
-            }} className="w-full rounded-lg border border-navyLine bg-navyBg px-3 py-2 pr-8 text-xs sm:text-sm text-white">
+            }} className="w-full appearance-none rounded-lg border border-navyLine bg-navyBg px-3 py-2 pr-10 text-xs sm:text-sm text-white">
               <option value={5}>+5 hrs (Server GMT+3 → MYT)</option>
               <option value={6}>+6 hrs (Server GMT+2 → MYT)</option>
               <option value={8}>+8 hrs (Server UTC/GMT+0 → MYT)</option>
               <option value={0}>0 hrs (Already MYT)</option>
             </select>
+            <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            </div>
           </div>
         </div>
 
