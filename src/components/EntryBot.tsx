@@ -20,6 +20,7 @@ const BOT_DATA_CHANGED_EVENT = 'pipfolio:bot-data-changed';
 const TIMEFRAME_API: Record<BotTimeframe, string> = { M5: '5min', M15: '15min', H1: '1h', H4: '4h' };
 const TIMEFRAME_MS: Record<BotTimeframe, number> = { M5: 5 * 60_000, M15: 15 * 60_000, H1: 60 * 60_000, H4: 4 * 60 * 60_000 };
 const LIVE_REQUEST_INTERVAL_MS = 8_000;
+const DEFAULT_ENTRY_TIMEFRAMES: BotTimeframe[] = ['M15', 'M5'];
 type ScanInterval = 'manual' | '15m' | '30m';
 interface BotSettings {
   enabled: boolean;
@@ -443,6 +444,8 @@ export default function EntryBot() {
   const [clockNow, setClockNow] = useState(Date.now);
   const [selectedSetupId, setSelectedSetupId] = useState<string | null>(null);
   const [enabledMethods, setEnabledMethods] = useState<BotMethod[]>(DEFAULT_METHODS);
+  const [includeHigherTimeframeEntries, setIncludeHigherTimeframeEntries] = useState(false);
+  const [bestSetupOnly, setBestSetupOnly] = useState(true);
   const [minConfluence, setMinConfluence] = useState<3 | 4 | 5>(4);
   const [newsClearConfirmed, setNewsClearConfirmed] = useState(false);
   const [playing, setPlaying] = useState(false);
@@ -524,10 +527,12 @@ export default function EntryBot() {
     }
   }, [apiKey]);
 
+  const entryTimeframes = includeHigherTimeframeEntries ? BOT_TIMEFRAMES : DEFAULT_ENTRY_TIMEFRAMES;
   const detectionOptions = (existingSetups: Setup[]): SetupDetectionOptions => ({
     minConfluence,
     newsClearConfirmed,
     enabledMethods,
+    entryTimeframes,
     existingSetups,
     cooldownBars: 8,
     maxActiveSetups: 2,
@@ -552,7 +557,7 @@ export default function EntryBot() {
     setCandles(expanded);
     rememberCandles(timeframe, expanded);
     setSetups(updated);
-  }, [enabledMethods, live, minConfluence, newsClearConfirmed, rememberCandles, timeframe]);
+  }, [enabledMethods, entryTimeframes, live, minConfluence, newsClearConfirmed, rememberCandles, timeframe]);
 
   const scanAllTimeframes = useCallback((providedKey = activeLiveKey): Promise<boolean> => {
     if (scanPromiseRef.current) return scanPromiseRef.current;
@@ -648,7 +653,7 @@ export default function EntryBot() {
       scanPromiseRef.current = null;
     });
     return scanPromiseRef.current;
-  }, [activeLiveKey, enabledMethods, minConfluence, newsClearConfirmed, rememberCandles]);
+  }, [activeLiveKey, enabledMethods, entryTimeframes, minConfluence, newsClearConfirmed, rememberCandles]);
 
   useEffect(() => {
     if (autoConnectTried.current) return;
@@ -769,27 +774,41 @@ export default function EntryBot() {
   const activeSetups = useMemo(
     () => setups
       .filter(setup => isActive(setup) && enabledMethods.includes(setup.method))
+      .filter(setup => entryTimeframes.includes(setup.timeframe))
       .filter(setup => setup.feedMode === feedModes[setup.timeframe])
       .sort((a, b) => b.createdAt - a.createdAt),
-    [enabledMethods, feedModes, setups],
+    [enabledMethods, entryTimeframes, feedModes, setups],
   );
-  const selectedSetup = activeSetups.find(setup => setup.id === selectedSetupId)
-    ?? activeSetups.find(setup => setup.timeframe === timeframe)
-    ?? null;
   const marketBiases = useMemo(() => ({
     H4: getMarketBias(candleCache.H4),
     H1: getMarketBias(candleCache.H1),
     M15: getMarketBias(candleCache.M15),
     M5: getMarketBias(candleCache.M5),
   }), [candleCache]);
-  const getSetupAlignment = (setup: Setup): 'aligned' | 'counter' | null => {
+  const getSetupAlignment = (setup: Setup): 'aligned' | 'standard' | 'counter' => {
     const expected = setup.direction === 'BUY' ? 'Bullish' : 'Bearish';
-    const higherBiases = [marketBiases.H4, marketBiases.H1].filter(bias => bias !== 'Ranging');
-    if (!higherBiases.length) return null;
-    if (higherBiases.every(bias => bias === expected)) return 'aligned';
-    if (higherBiases.some(bias => bias !== expected)) return 'counter';
-    return null;
+    if (marketBiases.H4 !== 'Ranging' && marketBiases.H4 !== expected) return 'counter';
+    const score = Object.values(setup.confluence).filter(Boolean).length;
+    if (marketBiases.H4 === expected && marketBiases.H1 === expected && score >= 4) return 'aligned';
+    return 'standard';
   };
+  const rankedActiveSetups = useMemo(() => activeSetups.slice().sort((a, b) => {
+    const alignmentRank = (setup: Setup) => getSetupAlignment(setup) === 'aligned' ? 1 : 0;
+    const score = (setup: Setup) => Object.values(setup.confluence).filter(Boolean).length;
+    const risk = (setup: Setup) => Math.abs(setup.entry - setup.initialSl);
+    const timeframeRank: Record<BotTimeframe, number> = { M15: 3, M5: 2, H1: 1, H4: 0 };
+    return alignmentRank(b) - alignmentRank(a) ||
+      score(b) - score(a) ||
+      risk(a) - risk(b) ||
+      timeframeRank[b.timeframe] - timeframeRank[a.timeframe] ||
+      b.createdAt - a.createdAt;
+  }), [activeSetups, marketBiases]);
+  const visibleActiveSetups = bestSetupOnly ? rankedActiveSetups.slice(0, 1) : rankedActiveSetups;
+  const selectedSetup = bestSetupOnly
+    ? rankedActiveSetups[0] ?? null
+    : activeSetups.find(setup => setup.id === selectedSetupId)
+      ?? activeSetups.find(setup => setup.timeframe === timeframe)
+      ?? null;
   const remainingMs = botSettings.nextScanAt === null ? null : Math.max(0, botSettings.nextScanAt - clockNow);
   const nextScanCountdown = remainingMs === null
     ? botSettings.interval === 'manual' ? 'Manual' : '—'
@@ -995,10 +1014,20 @@ export default function EntryBot() {
                     <option value={3}>3/5</option><option value={4}>4/5</option><option value={5}>5/5</option>
                   </select>
                 </label>
-                <label className="inline-flex items-center gap-2 text-[10px] text-slate-400">
-                  <input type="checkbox" checked={newsClearConfirmed} onChange={event => setNewsClearConfirmed(event.target.checked)} className="accent-[#52D1B8]" />
-                  I checked the calendar; no high-impact news
-                </label>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                  <label className="inline-flex items-center gap-2 text-[10px] text-slate-400">
+                    <input type="checkbox" checked={bestSetupOnly} onChange={event => setBestSetupOnly(event.target.checked)} className="accent-[#52D1B8]" />
+                    Best Setup Only
+                  </label>
+                  <label className="inline-flex items-center gap-2 text-[10px] text-slate-400">
+                    <input type="checkbox" checked={includeHigherTimeframeEntries} onChange={event => setIncludeHigherTimeframeEntries(event.target.checked)} className="accent-[#52D1B8]" />
+                    Include H1/H4 entries
+                  </label>
+                  <label className="inline-flex items-center gap-2 text-[10px] text-slate-400">
+                    <input type="checkbox" checked={newsClearConfirmed} onChange={event => setNewsClearConfirmed(event.target.checked)} className="accent-[#52D1B8]" />
+                    I checked the calendar; no high-impact news
+                  </label>
+                </div>
               </div>
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                 {normalizedEnvApiKey && !manualOverride ? (
@@ -1054,14 +1083,17 @@ export default function EntryBot() {
             {initialScanPending ? (
               <div className="rounded-xl border border-dashed border-navyLine px-3 py-6 text-center text-xs text-slate-500">Loading market candles and reconciling paper setups…</div>
             ) : activeSetups.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-navyLine px-3 py-6 text-center text-xs text-slate-500">No active setups yet. Let the simulation run or connect live candles.</div>
+              <div className="rounded-xl border border-dashed border-navyLine px-3 py-6 text-center text-xs text-slate-500">
+                {bestSetupOnly ? 'No A+ setup right now — stay patient and wait.' : 'No active setups yet. Let the simulation run or connect live candles.'}
+              </div>
             ) : (
               <div className="space-y-3">
-                {activeSetups.slice(0, 5).map(setup => {
+                {visibleActiveSetups.map(setup => {
                   const risk = Math.abs(setup.entry - setup.initialSl) || 1;
                   const setupCandles = candleCache[setup.timeframe] ?? [];
                   const setupPrice = setupCandles[setupCandles.length - 1]?.close ?? setup.entry;
-                  const progressR = setup.direction === 'BUY' ? (setupPrice - setup.entry) / risk : (setup.entry - setupPrice) / risk;
+                  const rawProgressR = setup.direction === 'BUY' ? (setupPrice - setup.entry) / risk : (setup.entry - setupPrice) / risk;
+                  const progressR = Math.round(rawProgressR * 100) === 0 ? 0 : rawProgressR;
                   const score = Object.values(setup.confluence).filter(Boolean).length;
                   const alignment = getSetupAlignment(setup);
                   return (
@@ -1080,7 +1112,9 @@ export default function EntryBot() {
                           <span className="truncate text-xs font-semibold text-white">{setup.method} · {setup.timeframe}</span>
                         </div>
                         <div className="flex flex-wrap items-center gap-1">
-                          {alignment && <span className={`rounded-full border px-1.5 py-0.5 text-[8px] font-bold ${alignment === 'aligned' ? 'border-mint/40 bg-mint/10 text-mint' : 'border-loss/30 bg-loss/10 text-loss'}`}>{alignment === 'aligned' ? 'A+ ALIGNED' : 'Counter-Trend'}</span>}
+                          <span className={`rounded-full border px-1.5 py-0.5 text-[8px] font-bold ${alignment === 'aligned' ? 'border-mint/40 bg-mint/10 text-mint' : alignment === 'counter' ? 'border-loss/30 bg-loss/10 text-loss' : 'border-navyLine bg-navyCard text-slate-400'}`}>
+                            {alignment === 'aligned' ? 'A+ ALIGNED' : alignment === 'counter' ? 'COUNTER-TREND' : 'STANDARD'}
+                          </span>
                           <span className={`rounded-full border px-2 py-0.5 text-[9px] font-bold ${statusStyle(setup.status)}`}>{setup.status}</span>
                         </div>
                       </div>
@@ -1088,7 +1122,7 @@ export default function EntryBot() {
                         {[['Entry', setup.entry], ['SL', setup.sl], ['TP1', setup.tp1], ['TP2', setup.tp2], ['TP3', setup.tp3]].map(([label, value]) => (
                           <div key={String(label)} className="min-w-0"><span className="text-slate-500">{label}</span><div className="truncate font-semibold tabular-nums text-slate-200">{localPrice(Number(value))}</div></div>
                         ))}
-                        <div><span className="text-slate-500">Progress</span><div className={`font-semibold tabular-nums ${progressR >= 0 ? 'text-profit' : 'text-loss'}`}>{progressR >= 0 ? '+' : ''}{progressR.toFixed(2)}R</div></div>
+                        <div><span className="text-slate-500">Progress</span><div className={`font-semibold tabular-nums ${progressR >= 0 ? 'text-profit' : 'text-loss'}`}>{progressR === 0 ? '0.00' : `${progressR > 0 ? '+' : ''}${progressR.toFixed(2)}`}R</div></div>
                       </div>
                       <div className="mt-3 border-t border-navyLine pt-2">
                         <div className="mb-1.5 flex justify-between text-[10px]"><span className="text-slate-500">Confluence</span><span className="font-semibold text-mint">{score}/5</span></div>

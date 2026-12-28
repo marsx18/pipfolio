@@ -43,6 +43,7 @@ export interface SetupDetectionOptions {
   minConfluence?: 3 | 4 | 5;
   newsClearConfirmed?: boolean;
   enabledMethods?: BotMethod[];
+  entryTimeframes?: BotTimeframe[];
   existingSetups?: Setup[];
   cooldownBars?: number;
   maxActiveSetups?: number;
@@ -58,11 +59,11 @@ export const timeframeMilliseconds: Record<BotTimeframe, number> = {
   H4: 4 * 60 * 60_000,
 };
 
-const MIN_STOP_DISTANCE: Record<BotTimeframe, number> = {
-  M5: 3,
-  M15: 4,
-  H1: 6,
-  H4: 10,
+const STOP_DISTANCE: Record<BotTimeframe, { min: number; max: number }> = {
+  M5: { min: 3, max: 10 },
+  M15: { min: 4, max: 16 },
+  H1: { min: 6, max: 22 },
+  H4: { min: 10, max: 35 },
 };
 
 function averageTrueRange(candles: Candle[]): number {
@@ -95,8 +96,8 @@ function makeSetup(
   const swingHigh = Math.max(...swing.map(candle => candle.high));
   const atrBuffer = Math.max(atr * 0.25, 0.3);
   const adjustedSl = direction === 'BUY'
-    ? Math.min(sl, swingLow - atrBuffer, entry - MIN_STOP_DISTANCE[timeframe])
-    : Math.max(sl, swingHigh + atrBuffer, entry + MIN_STOP_DISTANCE[timeframe]);
+    ? Math.min(sl, swingLow - atrBuffer, entry - STOP_DISTANCE[timeframe].min)
+    : Math.max(sl, swingHigh + atrBuffer, entry + STOP_DISTANCE[timeframe].min);
 
   const htfGroupSize: Record<BotTimeframe, number> = { M5: 3, M15: 4, H1: 4, H4: 6 };
   const closedCandles = candles.slice(0, -1);
@@ -114,6 +115,7 @@ function makeSetup(
   const roundedEntry = roundPrice(entry);
   const roundedSl = roundPrice(adjustedSl);
   const riskDistance = Math.abs(roundedEntry - roundedSl);
+  if (riskDistance < STOP_DISTANCE[timeframe].min || riskDistance > STOP_DISTANCE[timeframe].max) return null;
 
   return {
     id: `${method}:${direction}:${last.time}:${Math.round(roundedEntry * 100)}`,
@@ -283,7 +285,7 @@ export function detectSetups(
   timeframe: BotTimeframe,
   options: SetupDetectionOptions = {},
 ): Setup[] {
-  if (candles.length < 2) return [];
+  if (candles.length < 2 || (options.entryTimeframes && !options.entryTimeframes.includes(timeframe))) return [];
   const candidates = [
     detectFvg(candles, timeframe),
     detectIfvg(candles, timeframe),
