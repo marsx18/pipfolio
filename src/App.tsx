@@ -40,6 +40,7 @@ export default function App() {
   const [authErr, setAuthErr] = useState('');
 
   const [tab, setTab] = useState<Tab>('dashboard');
+  const [entryBotMounted, setEntryBotMounted] = useState(false);
   const [dashSub, setDashSub] = useState<'perf' | 'cal' | 'risk'>('perf');
   const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -95,6 +96,11 @@ export default function App() {
   const notify = (msg: string) => {
     setToast(msg);
     setTimeout(() => setToast(''), 2600);
+  };
+
+  const openEntryBot = () => {
+    setEntryBotMounted(true);
+    setTab('entry-bot');
   };
 
   useEffect(() => {
@@ -542,7 +548,7 @@ VITE_SUPABASE_ANON_KEY=YOUR_ANON_PUBLIC_KEY`}</pre>
           return (
             <button
               key={item.id}
-              onClick={() => { setTab(item.id); setDrawerOpen(false); }}
+              onClick={() => { if (item.id === 'entry-bot') setEntryBotMounted(true); setTab(item.id); setDrawerOpen(false); }}
               className={`relative w-full flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition ${active ? 'bg-mint/15 text-mint' : 'text-slate-400 hover:bg-navyHover/60 hover:text-slate-100'}`}
             >
               {active && <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r bg-mint" />}
@@ -638,10 +644,11 @@ VITE_SUPABASE_ANON_KEY=YOUR_ANON_PUBLIC_KEY`}</pre>
               allowMultiSession={settings.allow_multi_session}
               openNewEntry={openNewEntry}
               openEditEntry={openEditEntry}
+              onOpenEntryBot={openEntryBot}
             />
           )}
 
-          {tab === 'entry-bot' && <EntryBot />}
+          {entryBotMounted && <div className={tab === 'entry-bot' ? 'block' : 'hidden'}><EntryBot /></div>}
 
           {tab === 'journal' && (
             <Journal
