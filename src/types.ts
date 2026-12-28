@@ -23,6 +23,7 @@ export interface TradingDay {
 export interface NoteChart {
   src: string;
   caption: string;
+  caption_bm?: string;
 }
 
 export interface TradingNote {

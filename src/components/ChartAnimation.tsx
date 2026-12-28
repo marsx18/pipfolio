@@ -7,22 +7,22 @@ export type AnimationKey = 'sessions' | 'structure' | 'fvg' | 'ifvg' | 'msnr' | 
 export const ANIMATION_TITLES: Record<AnimationKey, Record<NoteLang, string>> = {
   sessions: { EN: 'Trading Sessions & Killzones (MYT)', BM: 'Sesi Trading & Killzone (MYT)' },
   structure: { EN: 'Market Structure · BOS vs CHoCH / MSS', BM: 'Struktur Pasaran · BOS vs CHoCH / MSS' },
-  fvg: { EN: 'Fair Value Gap (FVG)', BM: 'Fair Value Gap (FVG)' },
-  ifvg: { EN: 'Inverse Fair Value Gap (IFVG)', BM: 'Inverse Fair Value Gap (IFVG)' },
+  fvg: { EN: 'Fair Value Gap (FVG)', BM: 'Jurang Nilai Saksama (FVG)' },
+  ifvg: { EN: 'Inverse Fair Value Gap (IFVG)', BM: 'IFVG (Pembalikan)' },
   msnr: { EN: 'Malaysian SNR · A-Level, V-Level & OCL', BM: 'Malaysian SNR · Aras A, Aras V & OCL' },
   sbr_rbs: { EN: 'SBR & RBS · Role Reversal', BM: 'SBR & RBS · Pertukaran Peranan' },
-  qm: { EN: 'Quasimodo (QM) · Buy & Sell', BM: 'Quasimodo (QM) · Buy & Sell' },
+  qm: { EN: 'Quasimodo (QM) · Buy & Sell', BM: 'Quasimodo (QM) · Beli & Jual' },
   rr: { EN: 'Risk-to-Reward & Breakeven Win Rate', BM: 'Risk-to-Reward & Kadar Menang Pulang Modal' },
 };
 
 const W = 440, H = 292, L = 16, R = 378, TOP = 34, BOT = 222, PW = R - L, PH = BOT - TOP;
-const MINT = '#0F766E', GREEN = '#089981', RED = '#F23645', BLUE = '#2563EB', AMBER = '#B45309', VIOLET = '#7C3AED', SLATE = '#64748B';
+const MINT = '#52D1B8', GREEN = '#4ADE80', RED = '#F87171', BLUE = '#60A5FA', AMBER = '#FBBF24', VIOLET = '#A78BFA', SLATE = '#94A3B8';
 
 type Anchor = 'start' | 'middle' | 'end';
 interface Candle { o: number; h: number; l: number; c: number }
 type Over =
-  | { k: 'line'; y: number; x1?: number; x2?: number; color?: string; dash?: string; w?: number; label?: string; lx?: number; anchor?: Anchor; lc?: string }
-  | { k: 'zone'; x: number; y: number; w: number; h: number; fill?: string; stroke?: string; dash?: string; rx?: number; op?: number; label?: string; lc?: string }
+  | { k: 'line'; y: number; x1?: number; x2?: number; color?: string; dash?: string; w?: number; label?: string; lx?: number; anchor?: Anchor; lc?: string; labelDy?: number }
+  | { k: 'zone'; x: number; y: number; w: number; h: number; fill?: string; stroke?: string; dash?: string; rx?: number; op?: number; label?: string; lc?: string; lx?: number; anchor?: Anchor; labelY?: number }
   | { k: 'text'; x: number; y: number; t: string; color?: string; size?: number; anchor?: Anchor; weight?: number }
   | { k: 'pill'; x: number; y: number; t: string; fill: string; color?: string; anchor?: Anchor }
   | { k: 'marker'; x: number; y: number; dir: 'up' | 'down'; color?: string; label?: string; dx?: number }
@@ -43,6 +43,24 @@ const bar = (x: number, y: number, w: number, h: number, fill: string, rx = 4): 
 const mkY = (min: number, max: number) => (p: number) => TOP + ((max - p) / (max - min)) * PH;
 const cx = (i: number, total: number) => L + (i + 0.5) * (PW / total);
 const mirror = (k: number) => (c: Candle): Candle => ({ o: k - c.o, c: k - c.c, h: k - c.l, l: k - c.h });
+
+function localizeOverlayLabel(label: string, lang: NoteLang): string {
+  if (lang !== 'BM') return label;
+  const exact: Record<string, string> = {
+    BUY: 'BELI',
+    SELL: 'JUAL',
+    'QML retest': 'Uji semula QML',
+    'Fresh retest': 'Uji semula Fresh',
+    'BREAKEVEN WIN RATE': 'KADAR MENANG PULANG MODAL',
+    'NY expansion': 'Lonjakan NY',
+  };
+  if (exact[label]) return exact[label];
+  if (label.startsWith('Risk ')) return `Risiko ${label.slice(5)}`;
+  if (label.startsWith('Reward ')) return `Ganjaran ${label.slice(7)}`;
+  if (label.startsWith('Buy entry ')) return `Entry beli ${label.slice(10)}`;
+  if (label.startsWith('Sell entry ')) return `Entry jual ${label.slice(11)}`;
+  return label;
+}
 
 function buildSessions(): Def {
   const candles: Candle[] = [
@@ -66,7 +84,7 @@ function buildSessions(): Def {
       { visible: 5, hi: [0, 1, 2, 3, 4], over: [backdrop(0), ah, al, ...bands(0)], en: 'Asian session (08:00–15:00 MYT) builds a tight box: mark its high and low before London arrives.', bm: 'Sesi Asia (08:00–15:00 MYT) membina kotak yang kemas: tandakan high dan low sebelum London masuk.' },
       { visible: 8, hi: [5], over: [backdrop(1), ah, al, mark(cx(5, total), Y(2631.4), 'up', 'Sweep SSL', BLUE), ...bands(1)], en: 'At the London open, price often fakes below the Asian Low to sweep liquidity and trap early sellers.', bm: 'Sebaik London buka, harga kerap menipu di bawah Asian Low untuk sapu liquidity dan perangkap seller awal.' },
       { visible: 10, hi: [6, 7], over: [backdrop(1), line(Y(2631.4), { color: BLUE, dash: '3 3', label: 'Sweep low' }), ...bands(1)], en: 'Between 15:00 and 17:00 MYT, London often reverses sharply after the sweep and delivers the first real expansion.', bm: 'Antara 15:00 hingga 17:00 MYT, London kerap membalikkan arah dengan tajam selepas sweep dan menghasilkan expansion sebenar pertama.' },
-      { visible: total, hi: [11, 12], over: [backdrop(2), mark(cx(12, total), Y(2656.5), 'down', 'NY expansion', VIOLET), ...bands(2)], en: 'The New York overlap (20:00–23:00 MYT) brings peak volatility and USD news, so wait for confirmation instead of chasing candles.', bm: 'Pertindihan New York (20:00–23:00 MYT) membawa volatility kemuncak dan berita USD, jadi tunggu pengesahan daripada mengejar candle.' },
+      { visible: total, hi: [10, 11, 12, 13], over: [backdrop(2), mark(cx(12, total), Y(2656.5), 'down', 'NY expansion', VIOLET), ...bands(2)], en: 'The New York overlap (20:00–23:00 MYT) brings peak volatility and USD news, so wait for confirmation instead of chasing candles.', bm: 'Pertindihan New York (20:00–23:00 MYT) membawa volatility kemuncak dan berita USD, jadi tunggu pengesahan daripada mengejar candle.' },
     ],
   };
 }
@@ -84,7 +102,7 @@ function buildStructure(): Def {
       { visible: 4, hi: [1, 2, 3], over: [mark(cx(2, n), Y(2637), 'down', 'HH'), mark(cx(3, n), Y(2633.5), 'up', 'HL', GREEN)], en: 'In an uptrend, Gold climbs like stairs: each Higher High (HH) is followed by a Higher Low (HL).', bm: 'Dalam uptrend, Gold naik macam tangga: setiap Higher High (HH) diikuti Higher Low (HL).' },
       { visible: 6, hi: [4], over: [line(Y(2637), { color: GREEN, label: 'BOS · body close above HH' }), mark(cx(5, n), Y(2643.5), 'down', 'new HH')], en: 'A Break of Structure (BOS) is a full candle body closing above the last HH, telling you buyers are still in control.', bm: 'Break of Structure (BOS) ialah badan candle tutup penuh di atas HH terakhir, tanda pembeli masih mengawal pasaran.' },
       { visible: 8, hi: [7], over: [line(Y(2637.8), { color: BLUE, dash: '3 3', label: 'Protected HL' }), line(Y(2643.5), { color: GREEN, label: 'BOS · trend continues' }), mark(cx(7, n), Y(2645.5), 'down', 'HH')], en: 'As long as each pullback holds above the protected HL and bodies keep closing above prior highs, the uptrend continues.', bm: 'Selagi setiap pullback kekal di atas HL yang dilindungi dan badan candle tutup di atas high sebelumnya, uptrend diteruskan.' },
-      { visible: n, hi: [9], over: [line(Y(2637.8), { color: RED, label: 'CHoCH / MSS · body close below HL' }), text(cx(9, n) - 8, Y(2630.5), 'CHoCH', { color: RED, size: 9, weight: 800, anchor: 'middle' })], en: 'When a candle body closes below the protected Higher Low instead, it prints a CHoCH / MSS, the first warning that sellers are taking over.', bm: 'Bila badan candle tutup di bawah Higher Low yang dilindungi, ia cetuskan CHoCH / MSS, amaran awal penjual mula mengambil alih.' },
+      { visible: n, hi: [10], over: [line(Y(2637.8), { color: RED }), text(L + 5, TOP + 18, 'CHoCH / MSS · body close below HL', { color: RED, size: 8, weight: 800 })], en: 'When a candle body closes below the protected Higher Low instead, it prints a CHoCH / MSS, the first warning that sellers are taking over.', bm: 'Bila badan candle tutup di bawah Higher Low yang dilindungi, ia cetuskan CHoCH / MSS, amaran awal penjual mula mengambil alih.' },
     ],
   };
 }
@@ -102,7 +120,7 @@ function buildFvg(): Def {
       { visible: 3, hi: [0, 1, 2], over: [gap({ fill: MINT, stroke: MINT, dash: '4 3', op: 0.1, label: 'FVG · untouched gap', lc: MINT })], en: 'A three-candle impulse leaves a Fair Value Gap: the empty space between Candle 1 high and Candle 3 low.', bm: 'Impulse tiga candle meninggalkan Fair Value Gap: ruang kosong antara high Candle 1 dan low Candle 3.' },
       { visible: 3, hi: [0, 1, 2], over: [gap({ fill: MINT, stroke: MINT, op: 0.2, label: 'Bullish FVG (BISI)', lc: MINT })], en: 'That untraded gap is a Bullish FVG (BISI); the market often returns to rebalance it before continuing higher.', bm: 'Jurang yang belum didagangkan itu ialah Bullish FVG (BISI); pasaran kerap kembali untuk mengimbanginya sebelum naik semula.' },
       { visible: 5, hi: [4], over: [gap({ fill: MINT, stroke: MINT, op: 0.15, label: 'Bullish FVG' }), line(Y(2637), { color: AMBER, dash: '3 3', label: '50% CE midpoint', lc: AMBER }), mark(cx(4, n), Y(2636.7), 'up', 'Tap + bounce', MINT, 12)], en: 'The 50% Consequent Encroachment (CE) is the gap midpoint, and strong FVGs often bounce right after a wick taps it.', bm: '50% Consequent Encroachment (CE) ialah titik tengah gap, dan FVG kuat kerap melantun selepas wick menyentuhnya.' },
-      { visible: n, hi: [5], over: [gap({ fill: MINT, stroke: MINT, op: 0.12, label: 'Bullish FVG' }), line(Y(2637), { color: MINT, label: 'Entry 2637 · CE' }), line(Y(2633), { color: RED, label: 'SL 2633', lc: RED }), line(Y(2649.5), { color: GREEN, label: 'TP 2649.5 · 1:3', lc: GREEN }), pill(cx(5, n) + 22, Y(2645), 'BUY', MINT)], en: 'After the retest holds, buyers enter near CE with a stop below the gap and target the next high for roughly 1:3 reward.', bm: 'Selepas retest kekal, pembeli masuk dekat CE dengan SL bawah gap dan target high seterusnya untuk ganjaran kira-kira 1:3.' },
+      { visible: n, hi: [5], over: [gap({ fill: MINT, stroke: MINT, op: 0.12, label: 'Bullish FVG' }), line(Y(2637), { color: MINT, label: 'Entry 2637 · CE', labelDy: -12 }), line(Y(2633), { color: RED, label: 'SL 2633', lc: RED, labelDy: 12 }), line(Y(2649.5), { color: GREEN, label: 'TP 2649.5 · 1:3', lc: GREEN, labelDy: -12 }), pill(cx(5, n) + 22, Y(2645), 'BUY', MINT)], en: 'After the retest holds, buyers enter near CE with a stop below the gap and target the next high for roughly 1:3 reward.', bm: 'Selepas retest kekal, pembeli masuk dekat CE dengan SL bawah gap dan target high seterusnya untuk ganjaran kira-kira 1:3.' },
     ],
   };
 }
@@ -121,7 +139,7 @@ function buildIfvg(): Def {
       { visible: 3, hi: [0, 1, 2], over: [gap({ fill: RED, stroke: RED, dash: '4 3', op: 0.1, label: 'Bearish FVG', lc: RED })], en: 'A three-candle drop leaves a Bearish FVG, a ceiling where sellers expect price to be pushed back down.', bm: 'Kejatuhan tiga candle meninggalkan Bearish FVG, siling di mana penjual jangkakan harga ditolak turun semula.' },
       { visible: 4, hi: [3], over: [gap({ fill: RED, stroke: RED, dash: '4 3', op: 0.12, label: 'Bearish FVG' }), line(Y(2629.2), { color: BLUE, dash: '3 3', label: 'SSL · Asian low', lc: BLUE }), mark(cx(3, n), Y(2628.5), 'up', 'Sweep SSL', BLUE)], en: 'Price first dips below the obvious low to sweep Sell-Side Liquidity (SSL), trapping late sellers at the bottom.', bm: 'Harga turun bawah low yang jelas dahulu untuk sapu Sell-Side Liquidity (SSL), memerangkap seller lewat di bawah.' },
       { visible: 6, hi: [5], over: [gap({ fill: MINT, stroke: MINT, op: 0.2, label: 'Bullish IFVG · flipped', lc: MINT }), line(Y(2639.5), { color: MINT, dash: '3 3', label: 'Body close above = flip' })], en: 'When a strong candle closes its full body above the bearish gap, the FVG is invalidated and flips into a Bullish IFVG.', bm: 'Bila candle kuat tutup badan penuh di atas gap bearish itu, FVG terbatal dan bertukar menjadi Bullish IFVG.' },
-      { visible: n, hi: [6], over: [gap({ fill: MINT, stroke: MINT, op: 0.13, label: 'Bullish IFVG · support' }), line(Y(2639.5), { color: MINT, label: 'Entry 2639.5' }), line(Y(2636.2), { color: RED, label: 'SL 2636.2', lc: RED }), line(Y(2647.5), { color: GREEN, label: 'TP 2647.5', lc: GREEN }), pill(cx(6, n) + 20, Y(2644.5), 'BUY', MINT), mark(cx(6, n), Y(2637.5), 'up', 'Retest')], en: 'Price pulls back into the flipped zone for a buy entry, with a stop below the sweep and a target at the next high.', bm: 'Harga pullback ke zon yang bertukar peranan untuk entry buy, dengan SL bawah sweep dan target di high seterusnya.' },
+      { visible: n, hi: [7], over: [gap({ fill: MINT, stroke: MINT, op: 0.13, label: 'Bullish IFVG · support', lx: L + 8, labelY: TOP + 14 }), line(Y(2639.5), { color: MINT, label: 'Entry 2639.5', lx: R - 4, anchor: 'end', labelDy: -12 }), line(Y(2636.2), { color: RED, label: 'SL 2636.2', lc: RED, lx: R - 4, anchor: 'end', labelDy: 12 }), line(Y(2647.5), { color: GREEN, label: 'TP 2647.5', lc: GREEN, labelDy: -12 }), pill(cx(8, n) + 18, Y(2644.5), 'BUY', MINT), mark(cx(7, n), Y(2638), 'up', 'Retest', MINT, -18)], en: 'Price pulls back into the flipped zone for a buy entry, with a stop below the sweep and a target at the next high.', bm: 'Harga pullback ke zon yang bertukar peranan untuk entry buy, dengan SL bawah sweep dan target di high seterusnya.' },
     ],
   };
 }
@@ -183,7 +201,7 @@ function buildQm(mode: ModeKey): Def {
       { visible: 6, hi: [5], over: [line(Y(qml), { color: AMBER, dash: '3 3', label: 'Left Shoulder liquidity', lc: AMBER }), mark(cx(5, n), Y(f(2648)), buy ? 'up' : 'down', 'Head · liquidity sweep', VIOLET)], en: buy ? 'Price bounces, then dips below the Left Shoulder to sweep Sell-Side Liquidity and form the Head.' : 'Price pulls back, then spikes above the Left Shoulder to sweep Buy-Side Liquidity and form the Head.', bm: buy ? 'Harga melantun, kemudian turun bawah Left Shoulder untuk sapu Sell-Side Liquidity dan membentuk Head.' : 'Harga pullback, kemudian melonjak atas Left Shoulder untuk sapu Buy-Side Liquidity dan membentuk Head.' },
       { visible: 8, hi: [7], over: [line(Y(low), { color: BLUE, dash: '3 3', label: buy ? 'Protected high' : 'Protected low', lc: BLUE }), text(cx(7, n), Y(f(2631.6)), 'BOS', { color: RED, size: 9.5, weight: 800, anchor: 'middle' })], en: buy ? 'When a body closes above the pullback high, structure breaks (BOS) and trapped breakdown sellers are left underwater.' : 'When a body closes below the pullback low, structure breaks (BOS) and trapped breakout buyers are left underwater.', bm: buy ? 'Bila badan candle tutup di atas high pullback, struktur pecah (BOS) dan seller yang terperangkap terus kerugian.' : 'Bila badan candle tutup di bawah low pullback, struktur pecah (BOS) dan buyer yang terperangkap terus kerugian.' },
       { visible: 10, hi: [9], over: [zone(cx(8, n) - 10, Math.min(Y(f(2644)), Y(f(2642))), R - cx(8, n) + 6, Math.abs(Y(f(2644)) - Y(f(2642))), { fill: AMBER, stroke: AMBER, dash: '3 3', op: 0.14, label: qmlZone, lc: AMBER }), line(Y(qml), { color: AMBER, dash: '3 3', label: 'QML' })], en: 'Price returns to the Left Shoulder, now the QML zone, where trapped traders exit and smart money looks to enter the reversal.', bm: 'Harga kembali ke Left Shoulder, kini zon QML, tempat trader terperangkap keluar dan smart money cari entry pembalikan.' },
-      { visible: n, hi: [9, 10], over: [line(Y(entry), { color: AMBER, label: `${buy ? 'Buy' : 'Sell'} entry ${entry.toFixed(1)}`, lc: AMBER }), line(Y(sl), { color: RED, label: `SL ${sl.toFixed(1)}`, lc: RED }), line(Y(tp), { color: GREEN, label: `TP ${tp.toFixed(1)}`, lc: GREEN }), pill(cx(9, n) + 22, Y(f(2646)), buy ? 'BUY' : 'SELL', buy ? MINT : RED), mark(cx(9, n), Y(f(2643.5)), buy ? 'up' : 'down', 'QML retest', buy ? MINT : AMBER)], en: buy ? 'Buy the QML retest with a stop below the Head and a target at the new high for a strong reward-to-risk trade.' : 'Sell the QML retest with a stop above the Head and a target at the new low for a strong reward-to-risk trade.', bm: buy ? 'Buy semasa retest QML dengan SL bawah Head dan TP di high baharu untuk trade reward-to-risk yang kukuh.' : 'Sell semasa retest QML dengan SL di atas Head dan TP di low baharu untuk trade reward-to-risk yang kukuh.' },
+      { visible: n, hi: [9, 10], over: [line(Y(entry), { color: AMBER, label: `${buy ? 'Buy' : 'Sell'} entry ${entry.toFixed(1)}`, lc: AMBER }), line(Y(sl), { color: RED, label: `SL ${sl.toFixed(1)}`, lc: RED }), line(Y(tp), { color: GREEN, label: `TP ${tp.toFixed(1)}`, lc: GREEN }), pill(cx(10, n) + 18, TOP + 18, buy ? 'BUY' : 'SELL', buy ? MINT : RED), mark(cx(9, n), Y(f(2643.5)), buy ? 'up' : 'down', 'QML retest', buy ? MINT : AMBER, -12)], en: buy ? 'Buy the QML retest with a stop below the Head and a target at the new high for a strong reward-to-risk trade.' : 'Sell the QML retest with a stop above the Head and a target at the new low for a strong reward-to-risk trade.', bm: buy ? 'Buy semasa retest QML dengan SL bawah Head dan TP di high baharu untuk trade reward-to-risk yang kukuh.' : 'Sell semasa retest QML dengan SL di atas Head dan TP di low baharu untuk trade reward-to-risk yang kukuh.' },
     ],
   };
 }
@@ -203,25 +221,25 @@ function buildRr(): Def {
         bar(105, 42, rw, 26, MINT, 5), text(105 + rw / 2, 55.5, `Reward ${r}R`, { color: '#0A1522', size: 8.5, weight: 800, anchor: 'middle' }),
         text(180, 90, 'BREAKEVEN WIN RATE', { color: SLATE, size: 8.5, weight: 700, anchor: 'middle' }),
         text(180, 118, pctStr, { color: MINT, size: 27, weight: 800, anchor: 'middle' }),
-        bar(60, 139, 240, 8, '#E2E8F0', 4), bar(60, 139, 240 * (pct / 50), 8, MINT, 4),
+        bar(60, 139, 240, 8, '#334155', 4), bar(60, 139, 240 * (pct / 50), 8, MINT, 4),
         text(60, 158, '0%', { color: SLATE, size: 8, anchor: 'start' }), text(300, 158, '50%', { color: SLATE, size: 8, anchor: 'end' }),
-        text(180, 181, `Breakeven = 1 ÷ (1 + ${r}) = ${pctStr}`, { color: '#334155', size: 9.5, anchor: 'middle' }),
-        text(180, 198, `Breakeven pace: 1 win per ${r} ${r === 1 ? 'loss' : 'losses'}`, { color: '#64748B', size: 8.5, anchor: 'middle' }),
+        text(180, 181, `Breakeven = 1 ÷ (1 + ${r}) = ${pctStr}`, { color: '#CBD5E1', size: 9.5, anchor: 'middle' }),
+        text(180, 198, `Breakeven pace: 1 win per ${r} ${r === 1 ? 'loss' : 'losses'}`, { color: '#94A3B8', size: 8.5, anchor: 'middle' }),
       ], en, bm,
     };
   });
   return { domain: [0, 1], candles: [], scenes };
 }
 
-function renderOverlay(o: Over) {
+function renderOverlay(o: Over, lang: NoteLang) {
   switch (o.k) {
     case 'line':
       return (
         <g>
           <line x1={o.x1 ?? L} x2={o.x2 ?? R} y1={o.y} y2={o.y} stroke={o.color || MINT} strokeWidth={o.w ?? 1.3} strokeDasharray={o.dash} strokeLinecap="round" />
           {o.label && (
-            <text x={o.lx ?? R - 3} y={Math.min(BOT - 2, Math.max(TOP + 7, o.y - 5))} textAnchor={o.anchor ?? 'end'} fill={o.lc || o.color || MINT} fontSize={8} fontWeight={700} paintOrder="stroke" stroke="#FFFFFF" strokeWidth={3} strokeLinejoin="round" dominantBaseline="middle">
-              {o.label}
+            <text x={o.lx ?? R - 3} y={Math.min(BOT - 2, Math.max(TOP + 7, o.y + (o.labelDy ?? -5)))} textAnchor={o.anchor ?? 'end'} fill={o.lc || o.color || MINT} fontSize={8} fontWeight={700} paintOrder="stroke" stroke="#0A1522" strokeWidth={3.5} strokeLinejoin="round" dominantBaseline="middle">
+              {localizeOverlayLabel(o.label, lang)}
             </text>
           )}
         </g>
@@ -231,49 +249,51 @@ function renderOverlay(o: Over) {
         <g>
           <rect x={o.x} y={o.y} width={Math.max(0, o.w)} height={Math.max(0, o.h)} rx={o.rx ?? 3} fill={o.fill || MINT} fillOpacity={o.op ?? 0.16} stroke={o.stroke} strokeOpacity={o.stroke ? 0.7 : undefined} strokeWidth={o.stroke ? 1 : undefined} strokeDasharray={o.dash} />
           {o.label && (
-            <text x={o.x + 6} y={o.y + Math.min(11, Math.max(8, o.h / 2))} textAnchor="start" fill={o.lc || o.stroke || MINT} fontSize={8} fontWeight={700} paintOrder="stroke" stroke="#FFFFFF" strokeWidth={3} strokeLinejoin="round" dominantBaseline="middle">
-              {o.label}
+            <text x={o.lx ?? o.x + 6} y={o.labelY ?? (o.y + Math.min(11, Math.max(8, o.h / 2)))} textAnchor={o.anchor ?? 'start'} fill={o.lc || o.stroke || MINT} fontSize={8} fontWeight={700} paintOrder="stroke" stroke="#0A1522" strokeWidth={3.5} strokeLinejoin="round" dominantBaseline="middle">
+              {localizeOverlayLabel(o.label, lang)}
             </text>
           )}
         </g>
       );
     case 'text':
       return (
-        <text x={o.x} y={o.y} textAnchor={o.anchor ?? 'start'} fill={o.color || '#334155'} fontSize={o.size ?? 9} fontWeight={o.weight ?? 500} dominantBaseline="middle">
-          {o.t}
+        <text x={o.x} y={o.y} textAnchor={o.anchor ?? 'start'} fill={o.color || '#E2E8F0'} fontSize={o.size ?? 9} fontWeight={o.weight ?? 500} dominantBaseline="middle">
+          {localizeOverlayLabel(o.t, lang)}
         </text>
       );
     case 'pill': {
-      const w = Math.max(30, o.t.length * 5.2 + 12), x = o.anchor === 'middle' ? o.x - w / 2 : o.anchor === 'end' ? o.x - w : o.x;
+      const label = localizeOverlayLabel(o.t, lang);
+      const w = Math.max(30, label.length * 5.2 + 12), x = o.anchor === 'middle' ? o.x - w / 2 : o.anchor === 'end' ? o.x - w : o.x;
       return (
         <g>
           <rect x={x} y={o.y - 7} width={w} height={15} rx={4} fill={o.fill} />
-          <text x={x + w / 2} y={o.y + 0.5} textAnchor="middle" fill={o.color || '#0A1522'} fontSize={8} fontWeight={800} dominantBaseline="middle">{o.t}</text>
+          <text x={x + w / 2} y={o.y + 0.5} textAnchor="middle" fill={o.color || '#0A1522'} fontSize={8} fontWeight={800} dominantBaseline="middle">{label}</text>
         </g>
       );
     }
     case 'marker': {
       const col = o.color || MINT, x = o.x, lx = o.x + (o.dx ?? 0);
+      const label = o.label ? localizeOverlayLabel(o.label, lang) : '';
       if (o.dir === 'down') {
         return (
           <g>
             <polygon points={`${x},${o.y - 13} ${x - 4.5},${o.y - 5} ${x + 4.5},${o.y - 5}`} fill={col} />
-            <text x={lx} y={Math.max(TOP + 6, o.y - 20)} textAnchor="middle" fill={col} fontSize={8} fontWeight={800} paintOrder="stroke" stroke="#FFFFFF" strokeWidth={3} strokeLinejoin="round" dominantBaseline="middle">{o.label}</text>
+            <text x={lx} y={Math.max(TOP + 6, o.y - 20)} textAnchor="middle" fill={col} fontSize={8} fontWeight={800} paintOrder="stroke" stroke="#0A1522" strokeWidth={3.5} strokeLinejoin="round" dominantBaseline="middle">{label}</text>
           </g>
         );
       }
       return (
         <g>
           <polygon points={`${x},${o.y + 13} ${x - 4.5},${o.y + 5} ${x + 4.5},${o.y + 5}`} fill={col} />
-          <text x={lx} y={Math.min(BOT - 4, o.y + 21)} textAnchor="middle" fill={col} fontSize={8} fontWeight={800} paintOrder="stroke" stroke="#FFFFFF" strokeWidth={3} strokeLinejoin="round" dominantBaseline="middle">{o.label}</text>
+          <text x={lx} y={Math.min(BOT - 4, o.y + 21)} textAnchor="middle" fill={col} fontSize={8} fontWeight={800} paintOrder="stroke" stroke="#0A1522" strokeWidth={3.5} strokeLinejoin="round" dominantBaseline="middle">{label}</text>
         </g>
       );
     }
     case 'band':
       return (
         <g>
-          <rect x={o.x} y={o.y} width={o.w} height={o.h} rx={4} fill={o.fill} fillOpacity={o.active ? 0.92 : 0.14} />
-          {o.label && <text x={o.x + o.w / 2} y={o.y + o.h / 2 + 0.5} textAnchor="middle" fill={o.active ? '#0A1522' : SLATE} fontSize={8} fontWeight={700} dominantBaseline="middle">{o.label}</text>}
+          <rect x={o.x} y={o.y} width={o.w} height={o.h} rx={4} fill={o.fill} fillOpacity={o.active ? 0.96 : 0.82} stroke="#0A1522" strokeOpacity={0.75} strokeWidth={1} />
+          {o.label && <text x={o.x + o.w / 2} y={o.y + o.h / 2 + 0.5} textAnchor="middle" fill={o.active ? '#0A1522' : '#F8FAFC'} fontSize={8} fontWeight={800} paintOrder="stroke" stroke="#0A1522" strokeWidth={2} dominantBaseline="middle">{o.label}</text>}
         </g>
       );
     case 'bar':
@@ -382,14 +402,14 @@ function ChartSvg({
   const crosshairPrice = crosshair ? Math.max(def.domain[0], Math.min(def.domain[1], def.domain[1] - ((crosshair.y - TOP) / PH) * (def.domain[1] - def.domain[0]))) : 0;
   const priceColor = readout ? (readout.c >= readout.o ? GREEN : RED) : MINT;
   return (
-    <div className="overflow-hidden bg-white">
-      <div className="flex items-center justify-between border-b border-slate-200 px-3 py-1.5 text-[10px] text-slate-500">
+    <div className="overflow-hidden bg-[#0A1522]">
+      <div className="flex items-center justify-between border-b border-slate-700/70 bg-[#0E1B2A] px-3 py-1.5 text-[10px] text-slate-300">
         <span>{def.candles.length ? `${zoom.toFixed(1)}× · ${def.lineView ? 'Line' : 'Candles'} · 15m` : (lang === 'BM' ? 'Risiko-ganjaran' : 'Risk-to-reward')}</span>
         <div className="flex items-center gap-1">
           {total > 0 && <>
-            <button type="button" onClick={() => setZoom(zoom * 0.85)} disabled={zoom <= 0.75} aria-label={lang === 'BM' ? 'Zum keluar' : 'Zoom out'} title={lang === 'BM' ? 'Zum keluar' : 'Zoom out'} className="rounded p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-40"><ZoomOut className="h-3.5 w-3.5" /></button>
-            <button type="button" onClick={() => setZoom(zoom * 1.18)} disabled={zoom >= 3} aria-label={lang === 'BM' ? 'Zum masuk' : 'Zoom in'} title={lang === 'BM' ? 'Zum masuk' : 'Zoom in'} className="rounded p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-40"><ZoomIn className="h-3.5 w-3.5" /></button>
-            <button type="button" onClick={onResetView} aria-label={lang === 'BM' ? 'Reset paparan carta' : 'Reset chart view'} title={lang === 'BM' ? 'Reset paparan' : 'Reset chart view'} className="rounded p-1 text-slate-600 hover:bg-slate-100"><Maximize2 className="h-3.5 w-3.5" /></button>
+            <button type="button" onClick={() => setZoom(zoom * 0.85)} disabled={zoom <= 0.75} aria-label={lang === 'BM' ? 'Zum keluar' : 'Zoom out'} title={lang === 'BM' ? 'Zum keluar' : 'Zoom out'} className="rounded p-1 text-slate-300 hover:bg-slate-700 disabled:opacity-40"><ZoomOut className="h-3.5 w-3.5" /></button>
+            <button type="button" onClick={() => setZoom(zoom * 1.18)} disabled={zoom >= 3} aria-label={lang === 'BM' ? 'Zum masuk' : 'Zoom in'} title={lang === 'BM' ? 'Zum masuk' : 'Zoom in'} className="rounded p-1 text-slate-300 hover:bg-slate-700 disabled:opacity-40"><ZoomIn className="h-3.5 w-3.5" /></button>
+            <button type="button" onClick={onResetView} aria-label={lang === 'BM' ? 'Reset paparan carta' : 'Reset chart view'} title={lang === 'BM' ? 'Reset paparan' : 'Reset chart view'} className="rounded p-1 text-slate-300 hover:bg-slate-700"><Maximize2 className="h-3.5 w-3.5" /></button>
           </>}
         </div>
       </div>
@@ -409,12 +429,12 @@ function ChartSvg({
         <defs>
           <clipPath id={clipId}><rect x={L} y={TOP} width={PW} height={PH} /></clipPath>
         </defs>
-        <rect width={W} height={H} fill="#FFFFFF" />
+        <rect width={W} height={H} fill="#0A1522" />
         {readout && (
-          <text x={L} y={16} fill="#64748B" fontSize={9} fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace">
-            <tspan fill="#334155">O {readout.o.toFixed(2)}</tspan>
-            <tspan dx={10} fill="#334155">H {readout.h.toFixed(2)}</tspan>
-            <tspan dx={10} fill="#334155">L {readout.l.toFixed(2)}</tspan>
+          <text x={L} y={16} fill="#94A3B8" fontSize={9} fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace">
+            <tspan fill="#CBD5E1">O {readout.o.toFixed(2)}</tspan>
+            <tspan dx={10} fill="#CBD5E1">H {readout.h.toFixed(2)}</tspan>
+            <tspan dx={10} fill="#CBD5E1">L {readout.l.toFixed(2)}</tspan>
             <tspan dx={10} fill={priceColor}>C {readout.c.toFixed(2)}</tspan>
           </text>
         )}
@@ -422,31 +442,32 @@ function ChartSvg({
           const y = Y(tick);
           return (
             <g key={`y-${i}`}>
-              <text x={R + 7} y={y} fill="#64748B" fontSize={9} fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace" dominantBaseline="middle">{tick.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</text>
+              <text x={R + 7} y={y} fill="#94A3B8" fontSize={9} fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace" dominantBaseline="middle">{tick.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</text>
             </g>
           );
         })}
-        <line x1={R + 2} x2={R + 2} y1={TOP} y2={BOT} stroke="#CBD5E1" strokeOpacity={0.9} />
-        <line x1={L} x2={W - 5} y1={250} y2={250} stroke="#CBD5E1" strokeOpacity={0.9} />
+        <line x1={R + 2} x2={R + 2} y1={TOP} y2={BOT} stroke="#475569" strokeOpacity={0.9} />
+        <line x1={L} x2={W - 5} y1={250} y2={250} stroke="#475569" strokeOpacity={0.9} />
         <g clipPath={`url(#${clipId})`} transform={plotTransform}>
-          <rect x={L} y={TOP} width={PW} height={PH} fill="#FFFFFF" />
-          {yTicks.map((tick, i) => <line key={`y-grid-${i}`} x1={L} x2={R} y1={Y(tick)} y2={Y(tick)} stroke="#D7DEE7" strokeOpacity={i === 4 ? 0.9 : 0.75} strokeDasharray="1 4" />)}
+          <rect x={L} y={TOP} width={PW} height={PH} fill="#0E1B2A" />
+          {yTicks.map((tick, i) => <line key={`y-grid-${i}`} x1={L} x2={R} y1={Y(tick)} y2={Y(tick)} stroke="#334155" strokeOpacity={i === 4 ? 0.9 : 0.7} strokeDasharray="1 4" />)}
           {Array.from({ length: 7 }, (_, i) => {
             const x = L + (PW * i) / 6;
-            return <line key={`x-${i}`} x1={x} x2={x} y1={TOP} y2={BOT} stroke="#D7DEE7" strokeOpacity={0.75} strokeDasharray="1 4" />;
+            return <line key={`x-${i}`} x1={x} x2={x} y1={TOP} y2={BOT} stroke="#334155" strokeOpacity={0.7} strokeDasharray="1 4" />;
           })}
           {vis.map((_, i) => hi.has(i) ? <rect key={`hi-${i}`} x={cx(i, total) - bw} y={TOP + 1} width={bw * 2} height={PH - 2} rx={3} fill={MINT} fillOpacity={0.12} /> : null)}
-          {scene.over.filter(o => o.k === 'zone' || o.k === 'band').map((o, i) => <React.Fragment key={`under-${i}`}>{renderOverlay(o)}</React.Fragment>)}
+          {scene.over.filter(o => o.k === 'zone').map((o, i) => <React.Fragment key={`under-${i}`}>{renderOverlay(o, lang)}</React.Fragment>)}
           {def.lineView ? (
             <>
               <polyline points={vis.map((c, i) => `${cx(i, total)},${Y(c.c)}`).join(' ')} fill="none" stroke={MINT} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
-              {vis.map((c, i) => <circle key={i} cx={cx(i, total)} cy={Y(c.c)} r={2.7} fill="#FFFFFF" stroke={MINT} strokeWidth={1.6} />)}
+              {vis.map((c, i) => <circle key={i} cx={cx(i, total)} cy={Y(c.c)} r={2.7} fill="#0E1B2A" stroke={MINT} strokeWidth={1.6} />)}
             </>
           ) : (
             vis.map((c, i) => <CandleShape key={i} c={c} x={cx(i, total)} Y={Y} bw={bw} />)
           )}
           {current && <line x1={L} x2={R} y1={Y(current.c)} y2={Y(current.c)} stroke={currentColor} strokeOpacity={0.55} strokeDasharray="3 3" />}
-          {scene.over.filter(o => o.k !== 'zone' && o.k !== 'band').map((o, i) => <React.Fragment key={`over-${i}`}>{renderOverlay(o)}</React.Fragment>)}
+          {scene.over.filter(o => o.k !== 'zone' && o.k !== 'band').map((o, i) => <React.Fragment key={`over-${i}`}>{renderOverlay(o, lang)}</React.Fragment>)}
+          {scene.over.filter(o => o.k === 'band').map((o, i) => <React.Fragment key={`band-${i}`}>{renderOverlay(o, lang)}</React.Fragment>)}
           {crosshair && <line x1={crosshair.x} x2={crosshair.x} y1={TOP} y2={BOT} stroke="#475569" strokeOpacity={0.75} strokeDasharray="2 3" pointerEvents="none" />}
         </g>
         {crosshair && <line x1={L} x2={R} y1={crosshair.y} y2={crosshair.y} stroke="#475569" strokeOpacity={0.75} strokeDasharray="2 3" pointerEvents="none" />}
@@ -461,8 +482,8 @@ function ChartSvg({
           <rect x={R + 4} y={crosshair.y - 8} width={W - R - 9} height={16} rx={2} fill="#475569" />
           <text x={R + 7} y={crosshair.y} fill="#FFFFFF" fontSize={8} fontWeight={700} fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace" dominantBaseline="middle">{crosshairPrice.toFixed(2)}</text>
         </g>}
-        <text x={L} y={271} fill="#64748B" fontSize={8} fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace">{lang === 'BM' ? 'Awal' : 'Earlier'}</text>
-        <text x={R} y={271} textAnchor="end" fill="#64748B" fontSize={8} fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace">{lang === 'BM' ? 'Terkini' : 'Latest'}</text>
+        <text x={L} y={271} fill="#94A3B8" fontSize={8} fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace">{def.candles.length === 0 ? (lang === 'BM' ? 'Risiko' : 'Risk') : lang === 'BM' ? 'Awal' : 'Earlier'}</text>
+        <text x={R} y={271} textAnchor="end" fill="#94A3B8" fontSize={8} fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace">{def.candles.length === 0 ? (lang === 'BM' ? 'Ganjaran' : 'Reward') : lang === 'BM' ? 'Terkini' : 'Latest'}</text>
       </svg>
     </div>
   );
@@ -506,6 +527,9 @@ export default function ChartAnimation({ animation, lang }: { animation: Animati
     ? Math.max(0, startVisible + (scene.visible - startVisible) * progressWithinScene)
     : 0;
   const caption = lang === 'BM' ? scene.bm : scene.en;
+  const replayLabel = animation === 'rr'
+    ? (lang === 'BM' ? 'Carta nisbah R:R · kadar pulang modal' : 'Risk-to-reward ratio chart · breakeven rate')
+    : (lang === 'BM' ? 'Carta replay · simulasi 15m' : 'Chart replay · illustrative 15m');
   const colorKey = animation === 'rr'
     ? [
       { label: lang === 'BM' ? 'Risiko' : 'Risk', color: RED },
@@ -561,19 +585,19 @@ export default function ChartAnimation({ animation, lang }: { animation: Animati
         <div className="flex min-w-0 items-center gap-2">
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-mint/25 bg-mint/10 text-mint"><LineChartIcon className="h-3.5 w-3.5" /></span>
           <div className="min-w-0">
-            <p className="text-[9.5px] font-semibold uppercase tracking-[0.16em] text-mint/80">{lang === 'BM' ? 'Carta replay · simulasi 15m' : 'Chart replay · illustrative 15m'}</p>
+            <p className="text-[9.5px] font-semibold uppercase tracking-[0.16em] text-mint/80">{replayLabel}</p>
             <h4 className="text-[13px] font-semibold leading-snug text-white">{ANIMATION_TITLES[animation][lang]}</h4>
           </div>
         </div>
         {modes && (
           <div className="flex rounded-lg border border-navyLine bg-navyBg p-0.5">
             {modes.map(m => (
-              <button key={m.key} type="button" onClick={() => changeMode(m.key)} aria-pressed={mode === m.key} className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${mode === m.key ? 'bg-mint text-navySidebar' : 'text-slate-400 hover:text-white'}`}>{m.label}</button>
+              <button key={m.key} type="button" onClick={() => changeMode(m.key)} aria-pressed={mode === m.key} className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${mode === m.key ? 'bg-mint text-navySidebar' : 'text-slate-400 hover:text-white'}`}>{lang === 'BM' ? ({ default: 'Default', candle: 'Lilin', line: 'Garisan', rbs: 'RBS', sbr: 'SBR', buy: 'QM Beli', sell: 'QM Jual' } as Record<ModeKey, string>)[m.key] : m.label}</button>
             ))}
           </div>
         )}
       </div>
-      <div className="border-y border-slate-200 bg-white">
+      <div className="border-y border-navyLine bg-[#0A1522]">
         <ChartSvg
           def={def}
           scene={scene}
@@ -587,7 +611,7 @@ export default function ChartAnimation({ animation, lang }: { animation: Animati
           onResetView={() => { setZoom(0.9); setPanX(0); }}
         />
       </div>
-      <div className="flex flex-wrap gap-x-3 gap-y-1.5 border-b border-slate-200 bg-white px-3.5 py-2 text-[10px] text-slate-600 sm:px-4" aria-label={lang === 'BM' ? 'Petunjuk warna carta' : 'Chart color key'}>
+      <div className="flex flex-wrap gap-x-3 gap-y-1.5 border-b border-navyLine bg-[#0E1B2A] px-3.5 py-2 text-[10px] text-slate-300 sm:px-4" aria-label={lang === 'BM' ? 'Petunjuk warna carta' : 'Chart color key'}>
         {colorKey.map(item => (
           <span key={item.label} className="inline-flex items-center gap-1.5 whitespace-nowrap">
             <span className="h-2 w-2 rounded-full" style={{ backgroundColor: item.color }} />

@@ -46,7 +46,7 @@ export default function Journal({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <label className="flex items-center gap-2 rounded-lg border border-navyLine bg-navyCard px-3 py-1.5 text-xs text-slate-300 cursor-pointer">
-          <input type="checkbox" checked={allowMultiSession} onChange={e => onToggleMultiSession(e.target.checked)} />
+          <input type="checkbox" checked={allowMultiSession} onChange={e => onToggleMultiSession(e.target.checked)} className="accent-[#52D1B8]" />
           Allow multiple entries/day
         </label>
         <div className="flex flex-wrap gap-2">

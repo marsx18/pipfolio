@@ -36,11 +36,12 @@ export const DEFAULT_NOTES: TradingNote[] = [
     "category": "ICT / SMC",
     "updated": "2026-12-24",
     "title": "04. Market Structure, Liquidity & Order Flow",
-    "title_bm": "04. Market Structure, Liquidity & Aliran Order",
+    "title_bm": "04. Struktur Pasaran, Kecairan & Aliran Pesanan",
     "charts": [
       {
         "src": "/charts/chart2_market_structure.png",
-        "caption": "Break of Structure (BOS) confirms trend continuation; CHoCH / MSS warns of reversal after a body close beyond the protected swing."
+        "caption": "Break of Structure (BOS) confirms trend continuation; CHoCH / MSS warns of reversal after a body close beyond the protected swing.",
+        "caption_bm": "Break of Structure (BOS) mengesahkan kesinambungan trend; CHoCH / MSS memberi amaran pembalikan selepas badan candle tutup melepasi swing yang dilindungi."
       }
     ],
     "body": "Start with a simple picture: walking up stairs vs. walking down stairs.\nWhen Gold is going UP, each peak goes higher than the last (Higher High, HH) and each dip stays higher than the previous dip (Higher Low, HL). That is a Bullish Trend — buyers are in control, so your focus should be finding safe BUYS.\nWhen Gold is going DOWN, it creates Lower Highs (LH) and Lower Lows (LL). That is a Bearish Trend — sellers are in control.\n\nPro Terms Explained Simply\n- BOS (Break of Structure): A candle closes its full body ABOVE the last HH (uptrend) or BELOW the last LL (downtrend). It simply says: \"The trend is healthy and continuing!\"\n- CHoCH / MSS (Change of Character / Market Structure Shift): Imagine climbing stairs and suddenly stepping straight through the floor below your last HL. When a candle body closes past that protected swing, the trend may be reversing!\n- BSL & SSL (Buy-Side & Sell-Side Liquidity): Think of BSL as a pile of stop-losses sitting above old Equal Highs (EQH) or the Asian High. SSL sits below old Equal Lows (EQL) or the Asian Low. Price loves visiting those piles like a magnet.\n- Inducement (IDM): A fake mini-pullback inside a trend meant to make impatient traders enter early, only to get stopped out right before the real zone works.\n- Premium vs. Discount: Draw a ruler (Fibonacci) from the bottom (0%) to the top (100%) of the current swing. Above 50% is EXPENSIVE (Premium — good for Sells). Below 50% is ON SALE (Discount — good for Buys).",
@@ -55,11 +56,13 @@ export const DEFAULT_NOTES: TradingNote[] = [
     "charts": [
       {
         "src": "/charts/chart3_fvg.png",
-        "caption": "Bullish FVG (BISI) & Bearish FVG (SIBI) 3-candle imbalance anatomy with the 50% Consequent Encroachment (CE) midpoint."
+        "caption": "Bullish FVG (BISI) & Bearish FVG (SIBI) 3-candle imbalance anatomy with the 50% Consequent Encroachment (CE) midpoint.",
+        "caption_bm": "Struktur imbalance tiga candle Bullish FVG (BISI) dan Bearish FVG (SIBI), termasuk titik tengah 50% Consequent Encroachment (CE)."
       },
       {
         "src": "/charts/chart4_ifvg.png",
-        "caption": "Inverse Fair Value Gap (IFVG): After sweeping SSL, a full candle body close above the bearish FVG flips it into bullish support!"
+        "caption": "Inverse Fair Value Gap (IFVG): After sweeping SSL, a full candle body close above the bearish FVG flips it into bullish support!",
+        "caption_bm": "Inverse Fair Value Gap (IFVG): Selepas sweep SSL, badan candle yang tutup penuh di atas bearish FVG menukarkannya menjadi support bullish!"
       }
     ],
     "body": "What Is a Fair Value Gap (FVG)?\nImagine Gold sprints upward so violently during London Open that Candle 2 shoots up huge, leaving a clean gap between the TOP wick of Candle 1 and the BOTTOM wick of Candle 3. That empty gap is a Fair Value Gap (FVG) — a zone where buying was so aggressive that sellers barely got a chance to trade.\n- Bullish FVG (BISI): Gap between Candle 1 High and Candle 3 Low. Acts like a trampoline (support) when price dips back into it.\n- Bearish FVG (SIBI): Gap between Candle 1 Low and Candle 3 High. Acts like a ceiling (resistance) when price rallies back up to it.\n- 50% CE (Consequent Encroachment): Simply the exact halfway line inside the FVG. Strong FVGs often tap that 50% line with a wick and bounce immediately.\n\nWhat Is an Inverse Fair Value Gap (IFVG)?\nNow imagine a Bearish FVG is supposed to push Gold DOWN — but instead, a strong green candle surges straight UP and CLOSES its full body above that gap! That failed bearish FVG just got \"flipped\" (inverted) into a Bullish IFVG — now acting as SUPPORT on the pullback!\n- Think of it like a defender who switches teams mid-match.\n- Realistic XAUUSD Example: Asian Low is 2630.00. At 15:30 MYT, Gold drops, prints a Bearish FVG at 2635–2638, sweeps Asian Low to 2628.50 (grabbing SSL!), then snaps back up with a big M5 candle closing at 2640.00. Now you wait for a calm pullback into 2636.50 to BUY, SL at 2633.00 ($3.50 risk), targeting 2647.00 ($10.50 reward = 1:3 R:R)!",
@@ -74,11 +77,13 @@ export const DEFAULT_NOTES: TradingNote[] = [
     "charts": [
       {
         "src": "/charts/chart5_msnr_levels.png",
-        "caption": "MSNR A-Level (resistance), V-Level (support), and OCL / Gap Level drawn strictly at candle body CLOSE/OPEN prices — ignoring wicks."
+        "caption": "MSNR A-Level (resistance), V-Level (support), and OCL / Gap Level drawn strictly at candle body CLOSE/OPEN prices — ignoring wicks.",
+        "caption_bm": "A-Level (resistance), V-Level (support) dan OCL / Gap Level MSNR dilukis tepat pada harga CLOSE/OPEN badan candle — wick diabaikan."
       },
       {
         "src": "/charts/chart6_sbr_rbs.png",
-        "caption": "Role reversal: Full body close above an A-level creates fresh RBS support; close below a V-level creates fresh SBR resistance."
+        "caption": "Role reversal: Full body close above an A-level creates fresh RBS support; close below a V-level creates fresh SBR resistance.",
+        "caption_bm": "Pertukaran peranan: badan candle tutup penuh di atas A-level membentuk support RBS yang fresh; close di bawah V-level membentuk resistance SBR yang fresh."
       }
     ],
     "body": "Why Malaysian SNR (MSNR) Is So Clean for Beginners\nTraditional support and resistance draws fat, confusing zones across candle wicks — and two traders will never draw the same zone. Malaysian SNR solves this by switching to a LINE CHART and marking ONLY exact candle CLOSE and OPEN prices (where buyers and sellers actually agreed to end that candle!).\n\nThe 3 Basic MSNR Levels\n- A-Level (Resistance): A bullish (green) candle followed by a bearish (red) candle looks like the peak of the letter \"A\" on a line chart. Place a crisp line at the CLOSE of that bullish candle.\n- V-Level (Support): A bearish candle followed by a bullish candle looks like the valley of the letter \"V\". Place your line at the CLOSE of that bearish candle.\n- OCL / Gap Level (Open-Close Level): When two candles of the SAME color appear back-to-back during strong momentum, mark the price where Candle 1 closed and Candle 2 opened.\n\nThe Golden Rule: Fresh vs. Unfresh\n- Classic textbooks say \"a level hit 3 times is stronger.\" MSNR teaches the opposite: every touch uses up the resting orders like eating slices of a pizza!\n- Fresh Level: NO candle wick has touched the line since it formed. Full pizza — best reaction!\n- Unfresh Level: Once even ONE wick touches it, it is spent. Do not expect another clean bounce from the same side.\n- Renewal (SBR & RBS): When a candle BODY closes cleanly through a level, it flips its job AND becomes Fresh again! Resistance Becomes Support (RBS) = buy retest. Support Becomes Resistance (SBR) = sell retest. Remember: a wick poking past the line is NOT a breakout — it is a rejection!",
@@ -93,7 +98,8 @@ export const DEFAULT_NOTES: TradingNote[] = [
     "charts": [
       {
         "src": "/charts/chart7_qm_confluence.png",
-        "caption": "Left: Bearish Quasimodo (QM / QML) failed role reversal. Right: Combined A+ XAUUSD model stacking MSNR RBS with an ICT IFVG!"
+        "caption": "Left: Bearish Quasimodo (QM / QML) failed role reversal. Right: Combined A+ XAUUSD model stacking MSNR RBS with an ICT IFVG!",
+        "caption_bm": "Kiri: pertukaran peranan Quasimodo bearish (QM / QML) yang gagal. Kanan: model XAUUSD A+ yang menggabungkan MSNR RBS dengan ICT IFVG."
       }
     ],
     "body": "What Is a Quasimodo (QM / QML)?\nThink of the QM as a classic trap pattern. Suppose Gold goes up to High (H), pulls back to Low (L), spikes up higher to Higher High (HH) trapping breakout buyers, and then violently crashes DOWN breaking below L to form a Lower Low (LL).\n- Now the trapped buyers at H are desperate to get out at breakeven! When price climbs back up to the original High (called the Left Shoulder or QML), sellers step in aggressively. That gives you a high R:R SELL entry. (Mirror image for a Bullish QM buy!)\n\nHow to Read the Storyline (Stop Fighting the Big Trend!)\n- Step 1 (Direction on W1/D1): Look at the Daily Line Chart. Did Gold just bounce off a fresh Daily V-level support? Then your Storyline is BULLISH — mark ONLY support levels!\n- Step 2 (Location on H4): Wait patiently for price to visit a fresh H4 support (RBS, V-level, or OCL).\n- Step 3 (Roadblocks = Take Profit): Look ahead to the next fresh opposite H4 resistance. That is where price will pause — put your TP there (never buy right underneath a fresh ceiling!).\n- Step 4 (Trigger on M15 / M5): Do not guess blindly. Wait for an Engulfing candle, LTF BOS/MSS, or an ICT IFVG confirming momentum turned back in your direction!\n\nYour Signature XAUUSD A+ Setup (MSNR + ICT)\nDaily Bullish Storyline → Price taps Fresh H4 RBS → Sweeps M5 low (SSL) → Full body close above Bearish FVG (Bullish IFVG) → Enter BUY with SL below the sweep, TP at next Daily/H4 roadblock!",
@@ -108,7 +114,8 @@ export const DEFAULT_NOTES: TradingNote[] = [
     "charts": [
       {
         "src": "/charts/chart1_sessions_myt.png",
-        "caption": "Typical XAUUSD intraday volatility mapped to Malaysia Time (MYT, UTC+8). Peak volume hits during London Open and the London–NY Overlap."
+        "caption": "Typical XAUUSD intraday volatility mapped to Malaysia Time (MYT, UTC+8). Peak volume hits during London Open and the London–NY Overlap.",
+        "caption_bm": "Volatiliti intrahari XAUUSD dipadankan dengan Waktu Malaysia (MYT, UTC+8). Volume memuncak semasa London Open dan pertindihan London–NY."
       }
     ],
     "body": "Gold does NOT move equally all 24 hours. Knowing when big banks sit at their desks in Malaysia Time (MYT, UTC+8) instantly improves your win rate. (Note: During US/UK Daylight Saving Time, roughly March to November, London and NY open 1 hour earlier in MYT.)\n\nThe 3 Trading Sessions (MYT)\n- Asian Session (08:00 – 15:00 MYT): Usually calm and sideways on Gold. Think of it as the \"box-building\" hours. Draw lines at the Asian High and Asian Low — London often hunts one side of that box!\n- London Session (15:00 – 20:00 MYT): Real liquidity wakes up. Watch 15:00–17:00 MYT for clean Asian sweeps and strong intraday moves.\n- New York Session & Overlap (20:00 – 00:00 MYT): Peak Gold fireworks! Both London and New York banks are open at the same time (20:00–23:00 MYT). Biggest trends, reversals, and USD news happen here.\n- Rollover Danger Zone (04:00 – 07:00 MYT): Brokers reset daily swaps and spreads explode wider. Avoid trading here!\n\nHow Major News Affects XAUUSD\n- CPI (Inflation Data): If US inflation is HOTTER than expected, USD and yields may rise, which can pressure Gold. Cooler-than-expected CPI can support Gold, but neither reaction is guaranteed.\n- NFP (Non-Farm Payrolls, usually released on the first Friday): Measures US jobs. Expect possible two-sided spikes that can sweep both buyers and sellers within seconds.\n- FOMC (Fed Interest Rates & Powell Speech): A more hawkish-than-expected message (keeping rates higher for longer) can pressure Gold. A more dovish-than-expected message (signaling easier policy) can support Gold. The surprise versus expectations matters more than the label alone.\n\nHow to Read the Calendar Numbers\n- Actual: The newly released number. If it is blank, the data has not been released yet.\n- Forecast: What analysts expected before the release. Compare Actual with Forecast first to spot the surprise.\n- Previous: The prior release's number. Check whether it was revised; it gives context, but Actual versus Forecast is usually the first comparison.\n- Example (illustrative numbers, not a live release): CPI Previous 3.1% | Forecast 3.2% | Actual 3.4%. Actual is 0.2 percentage points above Forecast, so inflation was hotter than expected. That may support the USD and weigh on Gold, but it is not an automatic sell signal.\n- For NFP, compare jobs added with Forecast, then check wage growth, unemployment, and revisions to the Previous figure. Mixed readings can explain why Gold first spikes one way and then reverses.\n- For FOMC, there is no single number that tells the whole story: compare the rate decision with expectations, then read the statement and Powell's comments for clues about the future path of rates.\n- Beginner tip: Read the release period and units, compare like with like, then wait for the initial volatility to settle. A news surprise is context, not a guaranteed direction or an entry signal.\n- Beginner Safety Rule: Check ForexFactory every morning. Stay completely flat 15 minutes BEFORE and AFTER red-folder USD news!",
@@ -123,7 +130,8 @@ export const DEFAULT_NOTES: TradingNote[] = [
     "charts": [
       {
         "src": "/charts/chart8_rr_breakeven.png",
-        "caption": "Minimum win rate needed to break even at each Risk-to-Reward ratio. At 1:3 R:R, only a 25% win rate breaks even!"
+        "caption": "Minimum win rate needed to break even at each Risk-to-Reward ratio. At 1:3 R:R, only a 25% win rate breaks even!",
+        "caption_bm": "Kadar menang minimum untuk pulang modal bagi setiap nisbah Risk-to-Reward. Pada R:R 1:3, kadar menang 25% sahaja sudah memadai untuk pulang modal!"
       }
     ],
     "body": "Important Mindset Shift: NO setup guarantees a win. Even institutional hedge funds lose 40%–50% of their trades. So how do they make money consistently? By keeping their losses tiny (1R) and letting their winners pay 2×, 3×, or 4× bigger (2R–4R)!\n\nSimple Position Sizing Formula\n- For a USC Cent account (where 1.00 cent lot = 1 oz): Cent Lot = Risk in USC ÷ (SL in $ move × 100).\n- Example: Balance = 10,000 USC ($100). You risk 1% = 100 USC ($1). Your Stop Loss is $5.00 below entry.\n  100 ÷ (5 × 100) = 0.20 cent lots! If SL hits, you lose ONLY 100 USC ($1.00).\n\nWhy Protecting Capital Beats Chasing Profits (Drawdown Math)\n- Lose 10% → need +11.1% gain just to get back to zero (easy, stay calm).\n- Lose 25% → need +33.3% gain to recover (time to cut lot size in half).\n- Lose 50% → need +100.0% gain (you must DOUBLE your account just to break even!).\n- Lose 80% → need +400.0% gain (mathematically brutal and emotionally crushing).\n\nGolden Rule: Risk 0.5% to 1% maximum per trade. Never risk 10%–20% hoping to get rich fast — one bad day will erase weeks of hard work.",
