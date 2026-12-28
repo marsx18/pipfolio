@@ -10,7 +10,7 @@ import {
 import {
   BOT_METHODS, BOT_TIMEFRAMES, createSimulationCandles, detectSetups, mergeSetups,
   getHistorySetupStatus, nextSimulationCandle, updateSetupWithCandle,
-  type BotMethod, type BotTimeframe, type Candle, type Setup, type SetupDetectionOptions, type SetupFeedMode, type SetupStatus,
+  type BotMethod, type BotTimeframe, type Candle, type Setup, type SetupAnnotation, type SetupDetectionOptions, type SetupFeedMode, type SetupStatus,
 } from '../utils/setupDetector';
 import {
   deleteBotSignals, loadBotSyncSnapshot, normalizeSyncedBotSettings,
@@ -42,6 +42,7 @@ interface BotSettings {
   newsClearConfirmed: boolean;
   withHtfBiasOnly: boolean;
   includeHigherTimeframeEntries: boolean;
+  showZoneOverlay: boolean;
 }
 
 function scanIntervalMilliseconds(interval: ScanInterval): number | null {
@@ -126,6 +127,7 @@ function loadBotSettings(): BotSettings {
     newsClearConfirmed: false,
     withHtfBiasOnly: true,
     includeHigherTimeframeEntries: false,
+    showZoneOverlay: true,
   };
   try {
     const raw = window.localStorage.getItem(BOT_SETTINGS_STORAGE_KEY);
@@ -147,6 +149,7 @@ function loadBotSettings(): BotSettings {
       newsClearConfirmed: value.newsClearConfirmed,
       withHtfBiasOnly: value.withHtfBiasOnly,
       includeHigherTimeframeEntries: value.includeHigherTimeframeEntries,
+      showZoneOverlay: value.showZoneOverlay,
     }, toSyncedBotSettings(defaults, defaults));
     return {
       ...defaults,
@@ -162,6 +165,7 @@ function loadBotSettings(): BotSettings {
       newsClearConfirmed: synced.newsClearConfirmed,
       withHtfBiasOnly: synced.withHtfBiasOnly,
       includeHigherTimeframeEntries: synced.includeHigherTimeframeEntries,
+      showZoneOverlay: synced.showZoneOverlay,
     };
   } catch {
     return defaults;
@@ -317,14 +321,46 @@ async function requestLiveCandlesThrottled(key: string, timeframe: BotTimeframe)
   return requestLiveCandles(key, timeframe);
 }
 
+function isSetupAnnotation(value: unknown): value is SetupAnnotation {
+  if (!value || typeof value !== 'object') return false;
+  const annotation = value as Record<string, unknown>;
+  const validSide = annotation.side === 'BUY' || annotation.side === 'SELL';
+  const finite = (item: unknown) => typeof item === 'number' && Number.isFinite(item);
+  if (!validSide) return false;
+  if (annotation.kind === 'box') {
+    return (annotation.label === 'FVG' || annotation.label === 'IFVG') &&
+      finite(annotation.startTime) && finite(annotation.endTime) &&
+      finite(annotation.top) && finite(annotation.bottom);
+  }
+  if (annotation.kind === 'level') {
+    return (annotation.label === 'MSNR' || annotation.label === 'SBR' || annotation.label === 'RBS') &&
+      finite(annotation.startTime) && finite(annotation.price);
+  }
+  if (annotation.kind === 'break') {
+    return (annotation.label === 'BOS' || annotation.label === 'CHoCH') &&
+      finite(annotation.startTime) && finite(annotation.endTime) && finite(annotation.price);
+  }
+  if (annotation.kind === 'qm') {
+    return annotation.label === 'QM' && finite(annotation.necklinePrice) &&
+      Array.isArray(annotation.points) &&
+      annotation.points.every(point => point && typeof point === 'object' &&
+        finite((point as Record<string, unknown>).time) &&
+        finite((point as Record<string, unknown>).price) &&
+        typeof (point as Record<string, unknown>).tag === 'string');
+  }
+  return false;
+}
+
 function CandleChart({
   candles,
   setup,
   timeframe,
+  showZoneOverlay,
 }: {
   candles: Candle[];
   setup: Setup | null;
   timeframe: BotTimeframe;
+  showZoneOverlay: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -334,12 +370,16 @@ function CandleChart({
   const lastTimeRef = useRef<number | null>(null);
   const timeframeRef = useRef(timeframe);
   const setupLevelsRef = useRef<number[]>([]);
+  const annotationRef = useRef<SetupAnnotation | null>(null);
+  const drawOverlayRef = useRef<() => void>(() => undefined);
   const [crosshairData, setCrosshairData] = useState<CandlestickData<Time> | null>(null);
   const latest = candles[candles.length - 1];
 
   useEffect(() => {
     if (!containerRef.current) return undefined;
     const container = containerRef.current;
+    const previousPosition = container.style.position;
+    if (!previousPosition) container.style.position = 'relative';
     const chart = createChart(container, {
       width: container.clientWidth || 640,
       height: container.clientHeight || 360,
@@ -411,14 +451,142 @@ function CandleChart({
       setCrosshairData(data && 'open' in data ? data as CandlestickData<Time> : null);
     };
     chart.subscribeCrosshairMove(onCrosshairMove);
+    const overlayCanvas = document.createElement('canvas');
+    overlayCanvas.setAttribute('aria-hidden', 'true');
+    overlayCanvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2;';
+    container.appendChild(overlayCanvas);
+    const drawOverlay = () => {
+      const context = overlayCanvas.getContext('2d');
+      if (!context) return;
+      const pixelRatio = window.devicePixelRatio || 1;
+      const width = container.clientWidth;
+      const height = container.clientHeight;
+      overlayCanvas.width = Math.round(width * pixelRatio);
+      overlayCanvas.height = Math.round(height * pixelRatio);
+      context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+      context.clearRect(0, 0, width, height);
+
+      const annotation = annotationRef.current;
+      if (!annotation || width === 0 || height === 0) return;
+      const pane = chart.paneSize();
+      const paneWidth = Math.min(width, pane.width);
+      const paneHeight = Math.min(height, pane.height);
+      const timeToX = (timestamp: number) => chart.timeScale().timeToCoordinate(
+        Math.floor(timestamp / 1000) as UTCTimestamp,
+      );
+      const priceToY = (price: number) => series.priceToCoordinate(price);
+      const color = annotation.side === 'BUY' ? '#52D1B8' : '#EF5F72';
+      const fill = annotation.side === 'BUY' ? 'rgba(82, 209, 184, 0.14)' : 'rgba(239, 95, 114, 0.14)';
+      const label = (text: string, x: number, y: number) => {
+        context.font = '600 10px ui-sans-serif, system-ui, sans-serif';
+        context.textBaseline = 'middle';
+        const textWidth = context.measureText(text).width;
+        const labelX = Math.max(3, Math.min(x, paneWidth - textWidth - 10));
+        const labelY = Math.max(8, Math.min(y, paneHeight - 8));
+        context.fillStyle = 'rgba(10, 21, 34, 0.92)';
+        context.fillRect(labelX, labelY - 7, textWidth + 8, 14);
+        context.fillStyle = color;
+        context.fillText(text, labelX + 4, labelY);
+      };
+
+      context.save();
+      context.beginPath();
+      context.rect(0, 0, paneWidth, paneHeight);
+      context.clip();
+      context.lineWidth = 1.5;
+      context.strokeStyle = color;
+      context.fillStyle = fill;
+
+      if (annotation.kind === 'box') {
+        const x1 = timeToX(annotation.startTime);
+        const x2 = timeToX(annotation.endTime);
+        const y1 = priceToY(annotation.top);
+        const y2 = priceToY(annotation.bottom);
+        if (x1 !== null && x2 !== null && y1 !== null && y2 !== null) {
+          const left = Math.min(x1, x2);
+          const top = Math.min(y1, y2);
+          const boxWidth = Math.max(2, Math.abs(x2 - x1));
+          const boxHeight = Math.max(2, Math.abs(y2 - y1));
+          context.fillRect(left, top, boxWidth, boxHeight);
+          context.strokeRect(left, top, boxWidth, boxHeight);
+          label(annotation.label, left + 4, top + 10);
+        }
+      } else if (annotation.kind === 'level') {
+        const x1 = timeToX(annotation.startTime);
+        const y = priceToY(annotation.price);
+        if (x1 !== null && y !== null) {
+          context.setLineDash([5, 4]);
+          context.beginPath();
+          context.moveTo(x1, y);
+          context.lineTo(paneWidth - 2, y);
+          context.stroke();
+          context.setLineDash([]);
+          label(annotation.label, x1 + 4, y - 10);
+        }
+      } else if (annotation.kind === 'break') {
+        const x1 = timeToX(annotation.startTime);
+        const x2 = timeToX(annotation.endTime);
+        const y = priceToY(annotation.price);
+        if (x1 !== null && x2 !== null && y !== null) {
+          context.setLineDash([4, 3]);
+          context.beginPath();
+          context.moveTo(x1, y);
+          context.lineTo(x2, y);
+          context.stroke();
+          context.setLineDash([]);
+          label(annotation.label, x2 + 4, y - 10);
+        }
+      } else {
+        const points = annotation.points
+          .map(point => ({ ...point, x: timeToX(point.time), y: priceToY(point.price) }))
+          .filter((point): point is typeof point & { x: number; y: number } => point.x !== null && point.y !== null);
+        if (points.length) {
+          context.beginPath();
+          points.forEach((point, index) => {
+            if (index === 0) context.moveTo(point.x, point.y);
+            else context.lineTo(point.x, point.y);
+          });
+          context.stroke();
+          points.forEach(point => {
+            context.beginPath();
+            context.arc(point.x, point.y, 3, 0, Math.PI * 2);
+            context.fillStyle = color;
+            context.fill();
+            label(point.tag, point.x + 5, point.y + (annotation.side === 'BUY' ? 11 : -11));
+          });
+          const y = priceToY(annotation.necklinePrice);
+          const first = points[0];
+          if (y !== null) {
+            context.setLineDash([5, 4]);
+            context.beginPath();
+            context.moveTo(first.x, y);
+            context.lineTo(paneWidth - 2, y);
+            context.stroke();
+            context.setLineDash([]);
+            label('QM neckline', first.x + 4, y - 10);
+          }
+        }
+      }
+      context.restore();
+    };
+    drawOverlayRef.current = drawOverlay;
+    const onVisibleRangeChange = () => drawOverlay();
+    chart.timeScale().subscribeVisibleLogicalRangeChange(onVisibleRangeChange);
+    const resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(drawOverlay);
+    resizeObserver?.observe(container);
     chartRef.current = chart;
     seriesRef.current = series;
 
     return () => {
       chart.unsubscribeCrosshairMove(onCrosshairMove);
+      chart.timeScale().unsubscribeVisibleLogicalRangeChange(onVisibleRangeChange);
+      resizeObserver?.disconnect();
       priceLinesRef.current.forEach(line => series.removePriceLine(line));
       priceLinesRef.current = [];
+      overlayCanvas.remove();
+      drawOverlayRef.current = () => undefined;
       chart.remove();
+      container.style.position = previousPosition;
       chartRef.current = null;
       seriesRef.current = null;
     };
@@ -453,6 +621,7 @@ function CandleChart({
     firstTimeRef.current = firstTime;
     lastTimeRef.current = lastTime;
     timeframeRef.current = timeframe;
+    window.requestAnimationFrame(() => drawOverlayRef.current());
   }, [candles, timeframe]);
 
   useEffect(() => {
@@ -488,7 +657,16 @@ function CandleChart({
       autoScale: true,
       scaleMargins: { top: 0.16, bottom: 0.2 },
     });
+    window.requestAnimationFrame(() => drawOverlayRef.current());
   }, [setup]);
+
+  useEffect(() => {
+    annotationRef.current = showZoneOverlay && setup && setup.timeframe === timeframe &&
+      isActive(setup) && isSetupAnnotation(setup.annotation)
+      ? setup.annotation
+      : null;
+    drawOverlayRef.current();
+  }, [setup, showZoneOverlay, timeframe]);
 
   return (
     <div className="w-full min-w-0 overflow-hidden rounded-xl border border-navyLine bg-[#0A1522]">
@@ -589,7 +767,8 @@ export default function EntryBot() {
         current.newsClearConfirmed === settings.newsClearConfirmed &&
         current.withHtfBiasOnly === settings.withHtfBiasOnly &&
         current.includeHigherTimeframeEntries === settings.includeHigherTimeframeEntries &&
-        current.focusMode === settings.focusMode
+        current.focusMode === settings.focusMode &&
+        current.showZoneOverlay === settings.showZoneOverlay
       ) return current;
       return {
         ...current,
@@ -606,6 +785,7 @@ export default function EntryBot() {
         withHtfBiasOnly: settings.withHtfBiasOnly,
         includeHigherTimeframeEntries: settings.includeHigherTimeframeEntries,
         focusMode: settings.focusMode,
+        showZoneOverlay: settings.showZoneOverlay,
       };
     });
     scanBaselineRef.current = settings.scanBaselineMs;
@@ -805,6 +985,7 @@ export default function EntryBot() {
       withHtfBiasOnly,
       includeHigherTimeframeEntries,
       focusMode: botSettings.focusMode,
+      showZoneOverlay: botSettings.showZoneOverlay,
     });
     const settingsHash = JSON.stringify(synced);
     if (settingsHash === syncedSettingsHashRef.current) return undefined;
@@ -1285,6 +1466,7 @@ export default function EntryBot() {
         withHtfBiasOnly,
         includeHigherTimeframeEntries,
         focusMode: botSettings.focusMode,
+        showZoneOverlay: botSettings.showZoneOverlay,
       });
       enqueueCloudSync(async () => {
         let failed = false;
@@ -1443,7 +1625,7 @@ export default function EntryBot() {
               <div className="flex h-[352px] items-center justify-center rounded-xl border border-navyLine bg-[#0A1522] text-xs text-slate-400 sm:h-[422px]" role="status">
                 Loading and scanning market timeframes…
               </div>
-            ) : <CandleChart candles={candles} setup={selectedSetup} timeframe={timeframe} />}
+            ) : <CandleChart candles={candles} setup={selectedSetup} timeframe={timeframe} showZoneOverlay={botSettings.showZoneOverlay} />}
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <button type="button" onClick={() => setFiltersOpen(open => !open)} aria-expanded={filtersOpen} className={`rounded-lg border px-2.5 py-1.5 text-xs transition ${filtersOpen ? 'border-mint/40 bg-mint/10 text-mint' : 'border-navyLine bg-navyBg text-slate-300 hover:border-mint/40 hover:text-white'}`}>Filters {filtersOpen ? '−' : '+'}</button>
               <button type="button" onClick={() => setLiveDataOpen(open => !open)} aria-expanded={liveDataOpen} className="rounded-lg border border-navyLine bg-navyBg px-2.5 py-1.5 text-xs text-slate-300 hover:border-mint/40 hover:text-white">{liveDataOpen ? 'Hide Live Data' : 'Live Data'}</button>
@@ -1488,6 +1670,13 @@ export default function EntryBot() {
                       setIncludeHigherTimeframeEntries(event.target.checked);
                     }} className="accent-[#52D1B8]" />
                     Include H1/H4 entries
+                  </label>
+                  <label className="inline-flex items-center gap-2 text-[11px] text-slate-400">
+                    <input type="checkbox" checked={botSettings.showZoneOverlay} onChange={event => {
+                      localDataRevisionRef.current += 1;
+                      setBotSettings(current => ({ ...current, showZoneOverlay: event.target.checked }));
+                    }} className="accent-[#52D1B8]" />
+                    Show zone overlay
                   </label>
                   <label className="inline-flex items-center gap-2 text-[11px] text-slate-400">
                     <input type="checkbox" checked={newsClearConfirmed} onChange={event => {

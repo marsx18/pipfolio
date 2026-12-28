@@ -14,6 +14,7 @@ export interface SyncedBotSettings {
   newsClearConfirmed: boolean;
   withHtfBiasOnly: boolean;
   includeHigherTimeframeEntries: boolean;
+  showZoneOverlay: boolean;
 }
 
 export interface BotSyncSnapshot {
@@ -146,13 +147,16 @@ export function normalizeSyncedBotSettings(
     includeHigherTimeframeEntries: typeof value?.includeHigherTimeframeEntries === 'boolean'
       ? value.includeHigherTimeframeEntries
       : fallback.includeHigherTimeframeEntries,
+    showZoneOverlay: typeof value?.showZoneOverlay === 'boolean'
+      ? value.showZoneOverlay
+      : fallback.showZoneOverlay,
   };
 }
 
 export function toSyncedBotSettings(
   bot: { enabled: boolean; interval: 'manual' | '15m' | '30m'; scanBaselineMs: number; lastScannedAt: number | null; creditsToday: number; creditsDate: string },
   filters: Pick<SetupDetectionOptions, 'enabledMethods' | 'minConfluence' | 'newsClearConfirmed'> &
-    Pick<SyncedBotSettings, 'withHtfBiasOnly' | 'includeHigherTimeframeEntries' | 'focusMode'>,
+    Pick<SyncedBotSettings, 'withHtfBiasOnly' | 'includeHigherTimeframeEntries' | 'focusMode' | 'showZoneOverlay'>,
 ): SyncedBotSettings {
   return {
     botEnabled: bot.enabled,
@@ -167,5 +171,6 @@ export function toSyncedBotSettings(
     newsClearConfirmed: filters.newsClearConfirmed ?? false,
     withHtfBiasOnly: filters.withHtfBiasOnly,
     includeHigherTimeframeEntries: filters.includeHigherTimeframeEntries,
+    showZoneOverlay: filters.showZoneOverlay,
   };
 }
