@@ -12,6 +12,11 @@ import {
   getHistorySetupStatus, nextSimulationCandle, updateSetupWithCandle,
   type BotMethod, type BotTimeframe, type Candle, type Setup, type SetupDetectionOptions, type SetupFeedMode, type SetupStatus,
 } from '../utils/setupDetector';
+import {
+  deleteBotSignals, loadBotSyncSnapshot, normalizeSyncedBotSettings,
+  toSyncedBotSettings, upsertBotSettings, upsertBotSignals,
+  type SyncedBotSettings,
+} from '../utils/botSync';
 
 const SETUPS_STORAGE_KEY = 'pipfolio.entry-bot.setups.v1';
 const API_KEY_STORAGE_KEY = 'pipfolio.entry-bot.twelvedata-key.v1';
@@ -31,6 +36,12 @@ interface BotSettings {
   nextScanAt: number | null;
   creditsDate: string;
   creditsToday: number;
+  enabledMethods: BotMethod[];
+  minConfluence: 3 | 4 | 5;
+  newsClearConfirmed: boolean;
+  withHtfBiasOnly: boolean;
+  includeHigherTimeframeEntries: boolean;
+  bestSetupOnly: boolean;
 }
 
 function scanIntervalMilliseconds(interval: ScanInterval): number | null {
@@ -109,6 +120,12 @@ function loadBotSettings(): BotSettings {
     nextScanAt: null,
     creditsDate: mytDateKey(),
     creditsToday: 0,
+    enabledMethods: DEFAULT_METHODS,
+    minConfluence: 4,
+    newsClearConfirmed: false,
+    withHtfBiasOnly: true,
+    includeHigherTimeframeEntries: false,
+    bestSetupOnly: true,
   };
   try {
     const raw = window.localStorage.getItem(BOT_SETTINGS_STORAGE_KEY);
@@ -117,17 +134,34 @@ function loadBotSettings(): BotSettings {
     if (!saved || typeof saved !== 'object') return defaults;
     const value = saved as Partial<BotSettings>;
     const today = mytDateKey();
+    const synced: SyncedBotSettings = normalizeSyncedBotSettings({
+      botEnabled: value.enabled,
+      interval: value.interval,
+      scanBaselineMs: value.scanBaselineMs,
+      lastScannedMs: value.lastScannedAt,
+      creditsUsed: value.creditsToday,
+      creditsDate: value.creditsDate,
+      enabledMethods: value.enabledMethods,
+      minConfluence: value.minConfluence,
+      newsClearConfirmed: value.newsClearConfirmed,
+      withHtfBiasOnly: value.withHtfBiasOnly,
+      includeHigherTimeframeEntries: value.includeHigherTimeframeEntries,
+      bestSetupOnly: value.bestSetupOnly,
+    }, toSyncedBotSettings(defaults, defaults));
     return {
       ...defaults,
-      enabled: value.enabled === true,
-      interval: value.interval === 'manual' || value.interval === '30m' ? value.interval : '15m',
-      scanBaselineMs: typeof value.scanBaselineMs === 'number' ? value.scanBaselineMs : defaults.scanBaselineMs,
-      lastScannedAt: typeof value.lastScannedAt === 'number' ? value.lastScannedAt : null,
-      nextScanAt: typeof value.nextScanAt === 'number' ? value.nextScanAt : null,
+      enabled: synced.botEnabled,
+      interval: synced.interval,
+      scanBaselineMs: synced.scanBaselineMs,
+      lastScannedAt: synced.lastScannedMs,
       creditsDate: today,
-      creditsToday: value.creditsDate === today && typeof value.creditsToday === 'number'
-        ? value.creditsToday
-        : 0,
+      creditsToday: synced.creditsDate === today ? synced.creditsUsed : 0,
+      enabledMethods: synced.enabledMethods,
+      minConfluence: synced.minConfluence,
+      newsClearConfirmed: synced.newsClearConfirmed,
+      withHtfBiasOnly: synced.withHtfBiasOnly,
+      includeHigherTimeframeEntries: synced.includeHigherTimeframeEntries,
+      bestSetupOnly: synced.bestSetupOnly,
     };
   } catch {
     return defaults;
@@ -451,14 +485,16 @@ export default function EntryBot() {
   const [feedModes, setFeedModes] = useState<Partial<Record<BotTimeframe, SetupFeedMode>>>({});
   const [setups, setSetups] = useState<Setup[]>(loadStoredSetups);
   const [botSettings, setBotSettings] = useState<BotSettings>(loadBotSettings);
-  const [withHtfBiasOnly, setWithHtfBiasOnly] = useState(true);
+  const [withHtfBiasOnly, setWithHtfBiasOnly] = useState(() => botSettings.withHtfBiasOnly);
   const [clockNow, setClockNow] = useState(Date.now);
   const [selectedSetupId, setSelectedSetupId] = useState<string | null>(null);
-  const [enabledMethods, setEnabledMethods] = useState<BotMethod[]>(DEFAULT_METHODS);
-  const [includeHigherTimeframeEntries, setIncludeHigherTimeframeEntries] = useState(false);
-  const [bestSetupOnly, setBestSetupOnly] = useState(true);
-  const [minConfluence, setMinConfluence] = useState<3 | 4 | 5>(4);
-  const [newsClearConfirmed, setNewsClearConfirmed] = useState(false);
+  const [enabledMethods, setEnabledMethods] = useState<BotMethod[]>(() => botSettings.enabledMethods);
+  const [includeHigherTimeframeEntries, setIncludeHigherTimeframeEntries] = useState(() => botSettings.includeHigherTimeframeEntries);
+  const [bestSetupOnly, setBestSetupOnly] = useState(() => botSettings.bestSetupOnly);
+  const [minConfluence, setMinConfluence] = useState<3 | 4 | 5>(() => botSettings.minConfluence);
+  const [newsClearConfirmed, setNewsClearConfirmed] = useState(() => botSettings.newsClearConfirmed);
+  const [syncReady, setSyncReady] = useState(false);
+  const [syncWarning, setSyncWarning] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [apiKey, setApiKey] = useState(() => loadStoredApiKey(''));
@@ -477,6 +513,13 @@ export default function EntryBot() {
   const setupsRef = useRef(setups);
   const scanBaselineRef = useRef(botSettings.scanBaselineMs);
   const resetGenerationRef = useRef(0);
+  const syncUserIdRef = useRef<string | null>(null);
+  const syncLoadGenerationRef = useRef(0);
+  const clearSyncQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const localDataRevisionRef = useRef(0);
+  const syncedLocalRevisionRef = useRef(0);
+  const syncedSignalsHashRef = useRef('');
+  const signalSyncTimerRef = useRef<number | null>(null);
   const liveLastTime = useRef(0);
   const autoConnectTried = useRef(false);
   const socketRef = useRef<WebSocket | null>(null);
@@ -485,6 +528,111 @@ export default function EntryBot() {
   const timeframeRef = useRef(timeframe);
   const activeLiveKey = manualOverride ? apiKey.trim() : normalizedEnvApiKey;
   timeframeRef.current = timeframe;
+  const enqueueCloudSync = (operation: () => Promise<void>) => {
+    clearSyncQueueRef.current = clearSyncQueueRef.current
+      .then(operation)
+      .catch(() => setSyncWarning(true));
+  };
+
+  const applySyncedSettings = (settings: SyncedBotSettings) => {
+    const scanIntervalMs = scanIntervalMilliseconds(settings.interval);
+    setBotSettings(current => ({
+      ...current,
+      enabled: settings.botEnabled,
+      interval: settings.interval,
+      scanBaselineMs: settings.scanBaselineMs,
+      lastScannedAt: settings.lastScannedMs,
+      nextScanAt: settings.botEnabled && scanIntervalMs !== null
+        ? (settings.lastScannedMs ?? Date.now()) + scanIntervalMs
+        : null,
+      creditsToday: settings.creditsDate === mytDateKey() ? settings.creditsUsed : 0,
+      creditsDate: mytDateKey(),
+      enabledMethods: settings.enabledMethods,
+      minConfluence: settings.minConfluence,
+      newsClearConfirmed: settings.newsClearConfirmed,
+      withHtfBiasOnly: settings.withHtfBiasOnly,
+      includeHigherTimeframeEntries: settings.includeHigherTimeframeEntries,
+      bestSetupOnly: settings.bestSetupOnly,
+    }));
+    scanBaselineRef.current = settings.scanBaselineMs;
+    setEnabledMethods(settings.enabledMethods);
+    setMinConfluence(settings.minConfluence);
+    setNewsClearConfirmed(settings.newsClearConfirmed);
+    setWithHtfBiasOnly(settings.withHtfBiasOnly);
+    setIncludeHigherTimeframeEntries(settings.includeHigherTimeframeEntries);
+    setBestSetupOnly(settings.bestSetupOnly);
+  };
+
+  useEffect(() => {
+    let disposed = false;
+    const refreshSyncSnapshot = async () => {
+      const generation = ++syncLoadGenerationRef.current;
+      const localRevision = localDataRevisionRef.current;
+      try {
+        const snapshot = await loadBotSyncSnapshot();
+        if (disposed || generation !== syncLoadGenerationRef.current) return;
+        if (!snapshot.userId) {
+          syncUserIdRef.current = null;
+          setSyncWarning(false);
+          setSyncReady(true);
+          return;
+        }
+
+        syncUserIdRef.current = snapshot.userId;
+        const migrationKey = `${BOT_SETTINGS_STORAGE_KEY}.migrated.${snapshot.userId}`;
+        const migrationComplete = window.localStorage.getItem(migrationKey) === '1';
+        let remoteSetups = snapshot.setups;
+        if (!migrationComplete && remoteSetups.length === 0) {
+          const localSetups = loadStoredSetups();
+          const baseline = snapshot.settings?.scanBaselineMs;
+          const importable = snapshot.hasSettings && typeof baseline === 'number'
+            ? localSetups.filter(setup => setup.createdAt >= baseline)
+            : localSetups;
+          if (importable.length) {
+            await upsertBotSignals(snapshot.userId, importable);
+            remoteSetups = importable;
+          }
+        }
+        window.localStorage.setItem(migrationKey, '1');
+
+        const storedSettings = loadBotSettings();
+        const localFallback = toSyncedBotSettings(storedSettings, storedSettings);
+        const resolvedSettings = normalizeSyncedBotSettings(snapshot.settings, localFallback);
+        if (!snapshot.hasSettings) await upsertBotSettings(snapshot.userId, resolvedSettings);
+
+        if (disposed || generation !== syncLoadGenerationRef.current) return;
+        if (
+          localRevision !== localDataRevisionRef.current ||
+          localRevision !== syncedLocalRevisionRef.current
+        ) {
+          setSyncReady(true);
+          setSetups(current => [...current]);
+          setBotSettings(current => ({ ...current }));
+          return;
+        }
+        scanBaselineRef.current = resolvedSettings.scanBaselineMs;
+        setupsRef.current = remoteSetups;
+        setSetups(remoteSetups);
+        applySyncedSettings(resolvedSettings);
+        syncedLocalRevisionRef.current = localDataRevisionRef.current;
+        syncedSignalsHashRef.current = JSON.stringify(remoteSetups.slice(-500));
+        setSyncWarning(false);
+        setSyncReady(true);
+        window.dispatchEvent(new Event(BOT_DATA_CHANGED_EVENT));
+      } catch {
+        if (disposed || generation !== syncLoadGenerationRef.current) return;
+        setSyncWarning(true);
+        setSyncReady(true);
+      }
+    };
+
+    void refreshSyncSnapshot();
+    window.addEventListener('focus', refreshSyncSnapshot);
+    return () => {
+      disposed = true;
+      window.removeEventListener('focus', refreshSyncSnapshot);
+    };
+  }, []);
 
   useEffect(() => {
     candlesRef.current = candles;
@@ -511,6 +659,28 @@ export default function EntryBot() {
   }, [setups]);
 
   useEffect(() => {
+    setBotSettings(current => {
+      if (
+        current.enabledMethods === enabledMethods &&
+        current.minConfluence === minConfluence &&
+        current.newsClearConfirmed === newsClearConfirmed &&
+        current.withHtfBiasOnly === withHtfBiasOnly &&
+        current.includeHigherTimeframeEntries === includeHigherTimeframeEntries &&
+        current.bestSetupOnly === bestSetupOnly
+      ) return current;
+      return {
+        ...current,
+        enabledMethods,
+        minConfluence,
+        newsClearConfirmed,
+        withHtfBiasOnly,
+        includeHigherTimeframeEntries,
+        bestSetupOnly,
+      };
+    });
+  }, [bestSetupOnly, enabledMethods, includeHigherTimeframeEntries, minConfluence, newsClearConfirmed, withHtfBiasOnly]);
+
+  useEffect(() => {
     try {
       window.localStorage.setItem(BOT_SETTINGS_STORAGE_KEY, JSON.stringify(botSettings));
       window.dispatchEvent(new Event(BOT_DATA_CHANGED_EVENT));
@@ -520,8 +690,58 @@ export default function EntryBot() {
   }, [botSettings]);
 
   useEffect(() => {
+    const userId = syncUserIdRef.current;
+    if (!syncReady || !userId || setups.length === 0 || signalSyncTimerRef.current !== null) return;
+    if (JSON.stringify(setups.slice(-500)) === syncedSignalsHashRef.current) return;
+    signalSyncTimerRef.current = window.setTimeout(() => {
+      signalSyncTimerRef.current = null;
+      const currentSetups = setupsRef.current.slice(-500);
+      if (!currentSetups.length || JSON.stringify(currentSetups) === syncedSignalsHashRef.current) return;
+      enqueueCloudSync(async () => {
+        const latestSetups = setupsRef.current.slice(-500);
+        if (userId !== syncUserIdRef.current || latestSetups.length === 0) return;
+        const revision = localDataRevisionRef.current;
+        await upsertBotSignals(userId, latestSetups);
+        syncedSignalsHashRef.current = JSON.stringify(latestSetups);
+        if (revision === localDataRevisionRef.current) syncedLocalRevisionRef.current = revision;
+        setSyncWarning(false);
+        window.dispatchEvent(new Event(BOT_DATA_CHANGED_EVENT));
+      });
+    }, 1500);
+  }, [setups, syncReady]);
+
+  useEffect(() => {
+    const userId = syncUserIdRef.current;
+    if (!syncReady || !userId) return undefined;
+    const synced = toSyncedBotSettings(botSettings, {
+      enabledMethods,
+      minConfluence,
+      newsClearConfirmed,
+      withHtfBiasOnly,
+      includeHigherTimeframeEntries,
+      bestSetupOnly,
+    });
+    const revision = localDataRevisionRef.current;
+    const timer = window.setTimeout(() => {
+      if (revision !== localDataRevisionRef.current) return;
+      enqueueCloudSync(async () => {
+        if (revision !== localDataRevisionRef.current || userId !== syncUserIdRef.current) return;
+        await upsertBotSettings(userId, synced);
+        if (revision === localDataRevisionRef.current) syncedLocalRevisionRef.current = revision;
+        setSyncWarning(false);
+        window.dispatchEvent(new Event(BOT_DATA_CHANGED_EVENT));
+      });
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [bestSetupOnly, botSettings, enabledMethods, includeHigherTimeframeEntries, minConfluence, newsClearConfirmed, syncReady, withHtfBiasOnly]);
+
+  useEffect(() => {
     const timer = window.setInterval(() => setClockNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => () => {
+    if (signalSyncTimerRef.current !== null) window.clearTimeout(signalSyncTimerRef.current);
   }, []);
 
   useEffect(() => {
@@ -577,6 +797,7 @@ export default function EntryBot() {
     setupsRef.current = updated;
     setCandles(expanded);
     rememberCandles(timeframe, expanded);
+    localDataRevisionRef.current += 1;
     setSetups(updated);
   }, [enabledMethods, entryTimeframes, live, minConfluence, newsClearConfirmed, rememberCandles, timeframe, withHtfBiasOnly]);
 
@@ -648,6 +869,7 @@ export default function EntryBot() {
           }
           setFeedModes(current => ({ ...current, [currentTimeframe]: feedMode }));
           setupsRef.current = updated;
+          localDataRevisionRef.current += 1;
           setSetups(updated);
         }
       } finally {
@@ -691,11 +913,12 @@ export default function EntryBot() {
   }, [activeLiveKey, enabledMethods, entryTimeframes, minConfluence, newsClearConfirmed, rememberCandles, withHtfBiasOnly]);
 
   useEffect(() => {
+    if (!syncReady) return;
     if (autoConnectTried.current) return;
     autoConnectTried.current = true;
     const key = normalizedEnvApiKey || apiKey.trim() || loadStoredApiKey('');
     void scanAllTimeframes(key);
-  }, [apiKey, normalizedEnvApiKey, scanAllTimeframes]);
+  }, [apiKey, normalizedEnvApiKey, scanAllTimeframes, syncReady]);
 
   useEffect(() => {
     const intervalMs = scanIntervalMilliseconds(botSettings.interval);
@@ -776,6 +999,7 @@ export default function EntryBot() {
       setCandles(nextCandles);
       rememberCandles(liveConnection.timeframe, nextCandles);
       setupsRef.current = updated;
+      localDataRevisionRef.current += 1;
       setSetups(updated);
     };
 
@@ -874,6 +1098,7 @@ export default function EntryBot() {
     .reverse(), [methodFilter, setups, statusFilter]);
 
   const toggleBot = () => {
+    localDataRevisionRef.current += 1;
     setBotSettings(current => ({
       ...current,
       enabled: !current.enabled,
@@ -882,6 +1107,7 @@ export default function EntryBot() {
   };
 
   const changeScanInterval = (interval: ScanInterval) => {
+    localDataRevisionRef.current += 1;
     setBotSettings(current => {
       const intervalMs = current.enabled ? scanIntervalMilliseconds(interval) : null;
       return {
@@ -894,6 +1120,7 @@ export default function EntryBot() {
 
   const clearSignalHistory = () => {
     const baseline = Date.now();
+    localDataRevisionRef.current += 1;
     resetGenerationRef.current += 1;
     scanBaselineRef.current = baseline;
     setupsRef.current = [];
@@ -904,10 +1131,47 @@ export default function EntryBot() {
     setBotSettings(current => ({ ...current, scanBaselineMs: baseline }));
     try {
       window.localStorage.setItem(SETUPS_STORAGE_KEY, '[]');
-      window.localStorage.setItem(BOT_SETTINGS_STORAGE_KEY, JSON.stringify({ ...botSettings, scanBaselineMs: baseline }));
+      const clearedSettings = {
+        ...botSettings,
+        scanBaselineMs: baseline,
+        lastScannedAt: botSettings.lastScannedAt,
+      };
+      window.localStorage.setItem(BOT_SETTINGS_STORAGE_KEY, JSON.stringify(clearedSettings));
       window.dispatchEvent(new Event(BOT_DATA_CHANGED_EVENT));
     } catch {
       setError('Signal history and scan baseline could not be saved in this browser.');
+    }
+    const userId = syncUserIdRef.current;
+    if (userId) {
+      const revision = localDataRevisionRef.current;
+      const clearedBotSettings = { ...botSettings, scanBaselineMs: baseline };
+      const synced = toSyncedBotSettings(clearedBotSettings, {
+        enabledMethods,
+        minConfluence,
+        newsClearConfirmed,
+        withHtfBiasOnly,
+        includeHigherTimeframeEntries,
+        bestSetupOnly,
+      });
+      enqueueCloudSync(async () => {
+        let failed = false;
+        try {
+          await deleteBotSignals(userId);
+        } catch {
+          failed = true;
+        }
+        try {
+          await upsertBotSettings(userId, synced);
+        } catch {
+          failed = true;
+        }
+        if (!failed && revision === localDataRevisionRef.current) {
+          syncedLocalRevisionRef.current = revision;
+          syncedSignalsHashRef.current = JSON.stringify([]);
+        }
+        setSyncWarning(failed);
+        if (!failed) window.dispatchEvent(new Event(BOT_DATA_CHANGED_EVENT));
+      });
     }
   };
 
@@ -957,6 +1221,7 @@ export default function EntryBot() {
   };
 
   const toggleMethod = (method: BotMethod) => {
+    localDataRevisionRef.current += 1;
     setEnabledMethods(current => current.includes(method)
       ? current.filter(item => item !== method)
       : [...current, method]);
@@ -1059,25 +1324,40 @@ export default function EntryBot() {
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <label className="flex items-center gap-2 text-[11px] text-slate-400">
                   Min Confluence
-                  <select value={minConfluence} onChange={event => setMinConfluence(Number(event.target.value) as 3 | 4 | 5)} className="rounded-lg border border-navyLine bg-navyBg px-2 py-1.5 text-xs text-white">
+                  <select value={minConfluence} onChange={event => {
+                    localDataRevisionRef.current += 1;
+                    setMinConfluence(Number(event.target.value) as 3 | 4 | 5);
+                  }} className="rounded-lg border border-navyLine bg-navyBg px-2 py-1.5 text-xs text-white">
                     <option value={3}>3/5</option><option value={4}>4/5</option><option value={5}>5/5</option>
                   </select>
                 </label>
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                   <label className="inline-flex items-center gap-2 text-[10px] text-slate-400">
-                    <input type="checkbox" checked={withHtfBiasOnly} onChange={event => setWithHtfBiasOnly(event.target.checked)} className="accent-[#52D1B8]" />
+                    <input type="checkbox" checked={withHtfBiasOnly} onChange={event => {
+                      localDataRevisionRef.current += 1;
+                      setWithHtfBiasOnly(event.target.checked);
+                    }} className="accent-[#52D1B8]" />
                     With HTF Bias Only
                   </label>
                   <label className="inline-flex items-center gap-2 text-[10px] text-slate-400">
-                    <input type="checkbox" checked={bestSetupOnly} onChange={event => setBestSetupOnly(event.target.checked)} className="accent-[#52D1B8]" />
+                    <input type="checkbox" checked={bestSetupOnly} onChange={event => {
+                      localDataRevisionRef.current += 1;
+                      setBestSetupOnly(event.target.checked);
+                    }} className="accent-[#52D1B8]" />
                     Best Setup Only
                   </label>
                   <label className="inline-flex items-center gap-2 text-[10px] text-slate-400">
-                    <input type="checkbox" checked={includeHigherTimeframeEntries} onChange={event => setIncludeHigherTimeframeEntries(event.target.checked)} className="accent-[#52D1B8]" />
+                    <input type="checkbox" checked={includeHigherTimeframeEntries} onChange={event => {
+                      localDataRevisionRef.current += 1;
+                      setIncludeHigherTimeframeEntries(event.target.checked);
+                    }} className="accent-[#52D1B8]" />
                     Include H1/H4 entries
                   </label>
                   <label className="inline-flex items-center gap-2 text-[10px] text-slate-400">
-                    <input type="checkbox" checked={newsClearConfirmed} onChange={event => setNewsClearConfirmed(event.target.checked)} className="accent-[#52D1B8]" />
+                    <input type="checkbox" checked={newsClearConfirmed} onChange={event => {
+                      localDataRevisionRef.current += 1;
+                      setNewsClearConfirmed(event.target.checked);
+                    }} className="accent-[#52D1B8]" />
                     I checked the calendar; no high-impact news
                   </label>
                 </div>
@@ -1105,7 +1385,8 @@ export default function EntryBot() {
                 </p>
               )}
               {error && <p role="status" className="text-[11px] text-amber-300">{error}</p>}
-              <p className="text-[10px] text-slate-500">Signals are paper-only and stored in this browser. Live data requires your Twelve Data key; without it, the chart stays in Simulation mode. News-clear uses your manual calendar check; no news feed is connected.</p>
+              <p className="text-[10px] text-slate-500">Signals are paper-only, cached in this browser, and synced to your account when available. Live data requires your Twelve Data key; without it, the chart stays in Simulation mode. News-clear uses your manual calendar check; no news feed is connected.</p>
+              {syncWarning && <p role="status" className="text-[10px] text-slate-600">Cloud sync unavailable; paper data is saved locally and will retry when connected.</p>}
               <p className="text-[10px] text-slate-600">Includes $0.30 simulated spread.</p>
             </div>
           </div>
