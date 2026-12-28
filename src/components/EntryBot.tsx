@@ -4,21 +4,26 @@ import {
   RotateCcw, SkipForward, Trash2,
 } from 'lucide-react';
 import {
+  CandlestickSeries, ColorType, CrosshairMode, LineStyle, createChart,
+  type CandlestickData, type IChartApi, type IPriceLine, type ISeriesApi, type Time, type UTCTimestamp,
+} from 'lightweight-charts';
+import {
   BOT_METHODS, BOT_TIMEFRAMES, createSimulationCandles, detectSetups, mergeSetups,
   nextSimulationCandle, updateSetupWithCandle,
-  type BotMethod, type BotTimeframe, type Candle, type Setup, type SetupStatus,
+  type BotMethod, type BotTimeframe, type Candle, type Setup, type SetupDetectionOptions, type SetupStatus,
 } from '../utils/setupDetector';
 
 const SETUPS_STORAGE_KEY = 'pipfolio.entry-bot.setups.v1';
+const API_KEY_STORAGE_KEY = 'pipfolio.entry-bot.twelvedata-key.v1';
 const TIMEFRAME_API: Record<BotTimeframe, string> = { M5: '5min', M15: '15min', H1: '1h', H4: '4h' };
-const ALL_METHODS: BotMethod[] = [...BOT_METHODS];
+const DEFAULT_METHODS: BotMethod[] = ['FVG', 'IFVG', 'MSNR'];
 const STATUS_OPTIONS: SetupStatus[] = ['PENDING', 'ONGOING', 'TP1 HIT', 'TP2 HIT', 'TP3 HIT', 'CUT LOSS', 'EXPIRED'];
 const CONFLUENCE_LABELS = [
   ['htfBias', 'HTF bias'],
   ['freshZone', 'Fresh zone'],
   ['killzone', 'London / NY MYT killzone'],
   ['rrAtLeast2', 'R:R >= 1:2'],
-  ['newsClear', 'News-clear (not checked)'],
+  ['newsClear', 'News-clear'],
 ] as const;
 
 function isSetup(value: unknown): value is Setup {
@@ -40,6 +45,14 @@ function loadStoredSetups(): Setup[] {
     return Array.isArray(parsed) ? parsed.filter(isSetup).slice(-500) : [];
   } catch {
     return [];
+  }
+}
+
+function loadStoredApiKey(fallback: string): string {
+  try {
+    return window.localStorage.getItem(API_KEY_STORAGE_KEY) || fallback;
+  } catch {
+    return fallback;
   }
 }
 
@@ -67,6 +80,22 @@ function toLiveCandle(values: { datetime: string; open: string; high: string; lo
     low: Number(values.low),
     close: Number(values.close),
   };
+}
+
+function formatMyTime(time: Time): string {
+  const date = typeof time === 'number'
+    ? new Date(time * 1000)
+    : typeof time === 'string'
+      ? new Date(`${time}T00:00:00Z`)
+      : new Date(Date.UTC(time.year, time.month - 1, time.day));
+  return new Intl.DateTimeFormat('en-MY', {
+    timeZone: 'Asia/Kuala_Lumpur',
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(date);
 }
 
 async function requestLiveCandles(key: string, timeframe: BotTimeframe): Promise<Candle[]> {
@@ -101,88 +130,160 @@ function CandleChart({
   candles: Candle[];
   setups: Setup[];
 }) {
-  const width = 800, height = 340, left = 64, right = 18, top = 18, bottom = 28;
-  const plotWidth = width - left - right, plotHeight = height - top - bottom;
-  const visible = candles.slice(-64);
-  const candleSetups = setups.slice(-2);
-  const allPrices = [
-    ...visible.flatMap(candle => [candle.low, candle.high]),
-    ...candleSetups.flatMap(setup => [setup.entry, setup.sl, setup.tp1, setup.tp2, setup.tp3]),
-  ];
-  const rawMin = Math.min(...allPrices, 2640), rawMax = Math.max(...allPrices, 2660);
-  const padding = Math.max((rawMax - rawMin) * 0.08, 0.7);
-  const min = rawMin - padding, max = rawMax + padding;
-  const y = (price: number) => top + ((max - price) / (max - min)) * plotHeight;
-  const step = plotWidth / Math.max(visible.length, 1);
-  const candleWidth = Math.max(3, Math.min(9, step * 0.55));
-  const grid = Array.from({ length: 5 }, (_, index) => min + ((max - min) * index) / 4);
-  const x = (index: number) => left + index * step + step / 2;
+  const containerRef = useRef<HTMLDivElement>(null);
+  const chartRef = useRef<IChartApi | null>(null);
+  const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
+  const priceLinesRef = useRef<IPriceLine[]>([]);
+  const firstTimeRef = useRef<number | null>(null);
+  const lastTimeRef = useRef<number | null>(null);
+  const [crosshairData, setCrosshairData] = useState<CandlestickData<Time> | null>(null);
+  const latest = candles[candles.length - 1];
+
+  useEffect(() => {
+    if (!containerRef.current) return undefined;
+    const container = containerRef.current;
+    const chart = createChart(container, {
+      width: container.clientWidth || 640,
+      height: container.clientHeight || 360,
+      autoSize: true,
+      layout: {
+        background: { type: ColorType.Solid, color: '#0A1522' },
+        textColor: '#94A3B8',
+        attributionLogo: true,
+      },
+      grid: {
+        vertLines: { color: '#23364C' },
+        horzLines: { color: '#23364C' },
+      },
+      rightPriceScale: {
+        visible: true,
+        autoScale: true,
+        borderColor: '#23364C',
+        scaleMargins: { top: 0.1, bottom: 0.12 },
+      },
+      leftPriceScale: { visible: false },
+      timeScale: {
+        visible: true,
+        timeVisible: true,
+        secondsVisible: false,
+        rightOffset: 6,
+        borderColor: '#23364C',
+        tickMarkFormatter: (time: Time) => formatMyTime(time),
+      },
+      localization: {
+        locale: 'en-MY',
+        timeFormatter: (time: Time) => `${formatMyTime(time)} MYT`,
+      },
+      crosshair: {
+        mode: CrosshairMode.Normal,
+        vertLine: { color: '#64748B', width: 1, style: LineStyle.Dashed, labelBackgroundColor: '#23364C' },
+        horzLine: { color: '#64748B', width: 1, style: LineStyle.Dashed, labelBackgroundColor: '#23364C' },
+      },
+      handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
+      handleScale: { axisPressedMouseMove: true, mouseWheel: true, pinch: true },
+    });
+    const series = chart.addSeries(CandlestickSeries, {
+      upColor: '#4ADE80',
+      downColor: '#F87171',
+      borderUpColor: '#4ADE80',
+      borderDownColor: '#F87171',
+      wickUpColor: '#4ADE80',
+      wickDownColor: '#F87171',
+      priceFormat: { type: 'price', precision: 2, minMove: 0.01 },
+    });
+    const onCrosshairMove = (param: Parameters<typeof chart.subscribeCrosshairMove>[0] extends (arg: infer P) => void ? P : never) => {
+      const data = param.seriesData.get(series);
+      setCrosshairData(data && 'open' in data ? data as CandlestickData<Time> : null);
+    };
+    chart.subscribeCrosshairMove(onCrosshairMove);
+    chartRef.current = chart;
+    seriesRef.current = series;
+
+    return () => {
+      chart.unsubscribeCrosshairMove(onCrosshairMove);
+      priceLinesRef.current.forEach(line => series.removePriceLine(line));
+      priceLinesRef.current = [];
+      chart.remove();
+      chartRef.current = null;
+      seriesRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const chart = chartRef.current;
+    const series = seriesRef.current;
+    if (!chart || !series || candles.length === 0) return;
+    const data: CandlestickData<Time>[] = candles.map(candle => ({
+      time: Math.floor(candle.time / 1000) as UTCTimestamp,
+      open: candle.open,
+      high: candle.high,
+      low: candle.low,
+      close: candle.close,
+    }));
+    const firstTime = Number(data[0].time);
+    const lastTime = Number(data[data.length - 1].time);
+
+    if (firstTimeRef.current === null) {
+      series.setData(data);
+      chart.timeScale().fitContent();
+    } else if (firstTime !== firstTimeRef.current || lastTime < (lastTimeRef.current ?? 0)) {
+      series.setData(data);
+    } else {
+      const nextBars = data.filter(bar => Number(bar.time) > (lastTimeRef.current ?? 0));
+      if (nextBars.length) nextBars.forEach(bar => series.update(bar));
+      else if (lastTime === lastTimeRef.current) series.update(data[data.length - 1]);
+    }
+
+    firstTimeRef.current = firstTime;
+    lastTimeRef.current = lastTime;
+  }, [candles]);
+
+  useEffect(() => {
+    const series = seriesRef.current;
+    if (!series || !latest) return;
+    priceLinesRef.current.forEach(line => series.removePriceLine(line));
+    priceLinesRef.current = [];
+    priceLinesRef.current.push(series.createPriceLine({
+      price: latest.close,
+      color: '#52D1B8',
+      lineWidth: 1,
+      lineStyle: LineStyle.Solid,
+      axisLabelVisible: true,
+      axisLabelColor: '#52D1B8',
+      axisLabelTextColor: '#0A1522',
+      title: 'XAUUSD',
+    }));
+
+    setups.slice(0, 2).forEach(setup => {
+      const levels = [
+        { name: setup.status === 'TP1 HIT' ? 'Entry / SL → BE' : 'Entry', value: setup.entry, color: setup.status === 'TP1 HIT' ? '#52D1B8' : '#60A5FA', style: LineStyle.Solid },
+        ...(setup.status === 'TP1 HIT' ? [] : [{ name: 'SL', value: setup.sl, color: '#F87171', style: LineStyle.Dashed }]),
+        { name: 'TP1', value: setup.tp1, color: '#52D1B8', style: LineStyle.Dotted },
+        { name: 'TP2', value: setup.tp2, color: '#52D1B8', style: LineStyle.Dashed },
+        { name: 'TP3', value: setup.tp3, color: '#4ADE80', style: LineStyle.Solid },
+      ];
+      levels.forEach(level => priceLinesRef.current.push(series.createPriceLine({
+        price: level.value,
+        color: level.color,
+        lineWidth: 1,
+        lineStyle: level.style,
+        axisLabelVisible: true,
+        axisLabelColor: level.color,
+        axisLabelTextColor: '#0A1522',
+        title: `${setup.direction} ${level.name}`,
+      })));
+    });
+  }, [latest, setups]);
 
   return (
     <div className="w-full min-w-0 overflow-hidden rounded-xl border border-navyLine bg-[#0A1522]">
-      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="XAUUSD candlestick chart" className="block h-auto w-full">
-        <defs>
-          <clipPath id="entry-bot-chart-clip">
-            <rect x={left} y={top} width={plotWidth} height={plotHeight} />
-          </clipPath>
-        </defs>
-        {grid.map((price, index) => (
-          <g key={`grid-${index}`}>
-            <line x1={left} x2={width - right} y1={y(price)} y2={y(price)} stroke="#23364C" strokeDasharray="3 5" />
-            <text x={left - 8} y={y(price) + 3} textAnchor="end" fill="#94A3B8" fontSize="10">{price.toFixed(2)}</text>
-          </g>
+      <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1 px-3 pt-2 font-mono text-[10px] tabular-nums sm:text-[11px]">
+        <span className="text-slate-500">{crosshairData ? formatMyTime(crosshairData.time) : latest ? formatMyTime(Math.floor(latest.time / 1000) as UTCTimestamp) : '—'} MYT</span>
+        {(['open', 'high', 'low', 'close'] as const).map(field => (
+          <span key={field} className="text-slate-300"><span className="text-slate-500">{field[0].toUpperCase()}</span> {((crosshairData || latest)?.[field] ?? 0).toFixed(2)}</span>
         ))}
-        <g clipPath="url(#entry-bot-chart-clip)">
-          {candleSetups.map(setup => setup.zone && (
-            <rect
-              key={`${setup.id}-zone`}
-              x={left}
-              y={y(setup.zone.high)}
-              width={plotWidth}
-              height={Math.max(1, y(setup.zone.low) - y(setup.zone.high))}
-              fill={setup.direction === 'BUY' ? '#52D1B8' : '#F87171'}
-              fillOpacity="0.11"
-              stroke={setup.direction === 'BUY' ? '#52D1B8' : '#F87171'}
-              strokeOpacity="0.45"
-            />
-          ))}
-          {candleSetups.flatMap(setup => [
-            { label: 'Entry', value: setup.entry, color: '#60A5FA' },
-            { label: 'SL', value: setup.sl, color: '#F87171' },
-            { label: 'TP1', value: setup.tp1, color: '#52D1B8' },
-            { label: 'TP2', value: setup.tp2, color: '#52D1B8' },
-            { label: 'TP3', value: setup.tp3, color: '#4ADE80' },
-          ].map(level => (
-            <g key={`${setup.id}-${level.label}`}>
-              <line x1={left} x2={width - right} y1={y(level.value)} y2={y(level.value)} stroke={level.color} strokeWidth="1" strokeDasharray={level.label === 'Entry' ? '0' : '5 4'} opacity="0.8" />
-              <text x={width - right - 4} y={y(level.value) - 3} textAnchor="end" fill={level.color} fontSize="9" paintOrder="stroke" stroke="#0A1522" strokeWidth="3">
-                {level.label} {level.value.toFixed(2)}
-              </text>
-            </g>
-          )))}
-          {visible.map((candle, index) => {
-            const bullish = candle.close >= candle.open;
-            const color = bullish ? '#4ADE80' : '#F87171';
-            const bodyY = y(Math.max(candle.open, candle.close));
-            const bodyHeight = Math.max(1.5, Math.abs(y(candle.open) - y(candle.close)));
-            return (
-              <g key={`${candle.time}-${index}`}>
-                <line x1={x(index)} x2={x(index)} y1={y(candle.high)} y2={y(candle.low)} stroke={color} strokeWidth="1.2" />
-                <rect x={x(index) - candleWidth / 2} y={bodyY} width={candleWidth} height={bodyHeight} rx="0.8" fill={color} />
-              </g>
-            );
-          })}
-        </g>
-        <text x={left} y={height - 8} fill="#64748B" fontSize="9">
-          {visible[0] ? new Date(visible[0].time).toLocaleString('en-MY', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kuala_Lumpur' }) : '--:--'} MYT
-        </text>
-        <text x={width - right} y={height - 8} textAnchor="end" fill="#64748B" fontSize="9">
-          {visible[visible.length - 1] ? new Date(visible[visible.length - 1].time).toLocaleString('en-MY', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kuala_Lumpur' }) : '--:--'} MYT
-        </text>
-        <text x={width - right} y={top + 2} textAnchor="end" fill="#52D1B8" fontSize="10" fontWeight="700">
-          XAUUSD · {visible[visible.length - 1]?.close.toFixed(2) ?? '—'}
-        </text>
-      </svg>
+      </div>
+      <div ref={containerRef} className="h-[320px] w-full sm:h-[390px]" aria-label="Interactive XAUUSD candlestick chart" />
     </div>
   );
 }
@@ -191,10 +292,12 @@ export default function EntryBot() {
   const [timeframe, setTimeframe] = useState<BotTimeframe>('M15');
   const [candles, setCandles] = useState<Candle[]>(() => createSimulationCandles(80, 'M15'));
   const [setups, setSetups] = useState<Setup[]>(loadStoredSetups);
-  const [enabledMethods, setEnabledMethods] = useState<BotMethod[]>(ALL_METHODS);
+  const [enabledMethods, setEnabledMethods] = useState<BotMethod[]>(DEFAULT_METHODS);
+  const [minConfluence, setMinConfluence] = useState<3 | 4 | 5>(4);
+  const [newsClearConfirmed, setNewsClearConfirmed] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
-  const [apiKey, setApiKey] = useState(envApiKey || '');
+  const [apiKey, setApiKey] = useState(() => loadStoredApiKey(envApiKey || ''));
   const [live, setLive] = useState(false);
   const [loadingLive, setLoadingLive] = useState(false);
   const [error, setError] = useState('');
@@ -204,6 +307,7 @@ export default function EntryBot() {
   const setupsRef = useRef(setups);
   const liveLastTime = useRef(0);
   const autoConnectTried = useRef(false);
+  const autoConnectKey = useRef(apiKey);
   const simulationIndex = useRef(80);
 
   useEffect(() => {
@@ -219,6 +323,24 @@ export default function EntryBot() {
     }
   }, [setups]);
 
+  useEffect(() => {
+    try {
+      if (apiKey.trim()) window.localStorage.setItem(API_KEY_STORAGE_KEY, apiKey.trim());
+      else window.localStorage.removeItem(API_KEY_STORAGE_KEY);
+    } catch {
+      setError('The Twelve Data key could not be saved in this browser.');
+    }
+  }, [apiKey]);
+
+  const detectionOptions = (existingSetups: Setup[]): SetupDetectionOptions => ({
+    minConfluence,
+    newsClearConfirmed,
+    enabledMethods,
+    existingSetups,
+    cooldownBars: 8,
+    maxActiveSetups: 2,
+  });
+
   const advanceOne = useCallback(() => {
     if (live) return;
     const current = candlesRef.current;
@@ -226,12 +348,12 @@ export default function EntryBot() {
     simulationIndex.current += 1;
     const expanded = [...current.slice(-119), next];
     let updated = setupsRef.current.map(setup => updateSetupWithCandle(setup, next, timeframe));
-    updated = mergeSetups(updated, detectSetups(expanded, timeframe));
+    updated = mergeSetups(updated, detectSetups(expanded, timeframe, detectionOptions(updated)));
     candlesRef.current = expanded;
     setupsRef.current = updated;
     setCandles(expanded);
     setSetups(updated);
-  }, [live, timeframe]);
+  }, [enabledMethods, live, minConfluence, newsClearConfirmed, timeframe]);
 
   const connectLive = useCallback(async (key: string, selectedTimeframe = timeframe) => {
     if (!key.trim()) {
@@ -245,12 +367,12 @@ export default function EntryBot() {
       let updated = setupsRef.current;
       const newCandles = loaded.filter(candle => candle.time > liveLastTime.current);
       if (liveLastTime.current === 0) {
-        updated = mergeSetups(updated, detectSetups(loaded, selectedTimeframe));
+        updated = mergeSetups(updated, detectSetups(loaded, selectedTimeframe, detectionOptions(updated)));
       } else {
         for (const candle of newCandles) {
           updated = updated.map(setup => updateSetupWithCandle(setup, candle, selectedTimeframe));
           const throughCandle = loaded.filter(item => item.time <= candle.time);
-          updated = mergeSetups(updated, detectSetups(throughCandle, selectedTimeframe));
+          updated = mergeSetups(updated, detectSetups(throughCandle, selectedTimeframe, detectionOptions(updated)));
         }
       }
       liveLastTime.current = loaded[loaded.length - 1].time;
@@ -272,13 +394,13 @@ export default function EntryBot() {
     } finally {
       setLoadingLive(false);
     }
-  }, [timeframe]);
+  }, [enabledMethods, minConfluence, newsClearConfirmed, timeframe]);
 
   useEffect(() => {
-    if (!envApiKey || autoConnectTried.current) return;
+    if (!autoConnectKey.current || autoConnectTried.current) return;
     autoConnectTried.current = true;
-    void connectLive(envApiKey, timeframe);
-  }, [connectLive, envApiKey, timeframe]);
+    void connectLive(autoConnectKey.current, timeframe);
+  }, [connectLive, timeframe]);
 
   useEffect(() => {
     if (!live || !apiKey) return undefined;
@@ -362,7 +484,7 @@ export default function EntryBot() {
     }
   };
 
-  const historyColumns = ['Method', 'Side', 'Entry', 'Status', 'Time'];
+  const historyColumns = ['Method', 'Side', 'Entry', 'SL', 'TP1', 'TP2', 'TP3', 'Risk ($)', 'Score', 'Status', 'Time'];
 
   return (
     <section className="w-full min-w-0 space-y-4">
@@ -418,6 +540,18 @@ export default function EntryBot() {
                   >{method}</button>
                 ))}
               </div>
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <label className="flex items-center gap-2 text-[11px] text-slate-400">
+                  Min Confluence
+                  <select value={minConfluence} onChange={event => setMinConfluence(Number(event.target.value) as 3 | 4 | 5)} className="rounded-lg border border-navyLine bg-navyBg px-2 py-1.5 text-xs text-white">
+                    <option value={3}>3/5</option><option value={4}>4/5</option><option value={5}>5/5</option>
+                  </select>
+                </label>
+                <label className="inline-flex items-center gap-2 text-[10px] text-slate-400">
+                  <input type="checkbox" checked={newsClearConfirmed} onChange={event => setNewsClearConfirmed(event.target.checked)} className="accent-[#52D1B8]" />
+                  I checked the calendar; no high-impact news
+                </label>
+              </div>
               <div className="flex flex-col gap-2 sm:flex-row">
                 <div className="flex min-w-0 flex-1 items-center gap-2">
                   <label htmlFor="entry-bot-api-key" className="shrink-0 text-[11px] text-slate-500">Twelve Data key</label>
@@ -425,8 +559,13 @@ export default function EntryBot() {
                   <button onClick={() => void connectLive(apiKey)} disabled={loadingLive || !apiKey.trim()} className="shrink-0 rounded-lg border border-navyLine bg-navyBg px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-mint/50 disabled:opacity-40">{loadingLive ? 'Loading…' : 'Connect Live'}</button>
                 </div>
               </div>
+              {!live && (
+                <p className="text-[10px] leading-relaxed text-slate-500">
+                  For real live XAUUSD candles, <a href="https://twelvedata.com/pricing" target="_blank" rel="noreferrer" className="text-mint underline underline-offset-2">get a free Twelve Data API key</a>, paste it above, then connect. The key stays in this browser&apos;s localStorage.
+                </p>
+              )}
               {error && <p role="status" className="text-[11px] text-amber-300">{error}</p>}
-              <p className="text-[10px] text-slate-500">Signals are paper-only and stored in this browser. Live data requires your Twelve Data key; without it, the chart stays in Simulation mode. News-clear is not verified without a news feed.</p>
+              <p className="text-[10px] text-slate-500">Signals are paper-only and stored in this browser. Live data requires your Twelve Data key; without it, the chart stays in Simulation mode. News-clear uses your manual calendar check; no news feed is connected.</p>
             </div>
           </div>
 
@@ -514,25 +653,49 @@ export default function EntryBot() {
             <button onClick={clearSimData} className="inline-flex items-center gap-1.5 rounded-lg border border-loss/30 bg-loss/5 px-2.5 py-1.5 text-xs text-loss hover:bg-loss/10"><Trash2 className="h-3.5 w-3.5" /> Clear Sim Data</button>
           </div>
         </div>
-        <div className="w-full min-w-0 overflow-hidden">
-          <table className="w-full table-fixed text-left text-[10px] sm:text-xs">
+        <div className="hidden min-w-0 overflow-x-auto sm:block">
+          <table className="w-full min-w-[1120px] table-fixed text-left text-[10px] lg:text-xs">
             <thead className="border-b border-navyLine text-slate-500">
-              <tr>{historyColumns.map(column => <th key={column} className="px-1.5 py-2 font-medium sm:px-2">{column}</th>)}</tr>
+              <tr>{historyColumns.map(column => <th key={column} className="px-2 py-2 font-medium">{column === 'Score' ? 'Score (x/5)' : column}</th>)}</tr>
             </thead>
             <tbody className="divide-y divide-navyLine/70">
               {filteredHistory.length ? filteredHistory.slice(0, 30).map(setup => (
                 <tr key={setup.id} className="text-slate-300">
-                  <td className="truncate px-1.5 py-2 sm:px-2">{setup.method}</td>
-                  <td className={`truncate px-1.5 py-2 sm:px-2 ${setup.direction === 'BUY' ? 'text-profit' : 'text-loss'}`}>{setup.direction}</td>
-                  <td className="truncate px-1.5 py-2 tabular-nums sm:px-2">{localPrice(setup.entry)}</td>
-                  <td className="truncate px-1.5 py-2 sm:px-2"><span className={`rounded-full border px-1.5 py-0.5 text-[8px] font-semibold sm:text-[9px] ${statusStyle(setup.status)}`}>{setup.status}</span></td>
-                  <td className="truncate px-1.5 py-2 tabular-nums text-slate-500 sm:px-2">{new Date(setup.createdAt).toLocaleString('en-MY', { timeZone: 'Asia/Kuala_Lumpur', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</td>
+                  <td className="truncate px-2 py-2">{setup.method}</td>
+                  <td className={`truncate px-2 py-2 ${setup.direction === 'BUY' ? 'text-profit' : 'text-loss'}`}>{setup.direction}</td>
+                  <td className="truncate px-2 py-2 tabular-nums">{localPrice(setup.entry)}</td>
+                  <td className="truncate px-2 py-2 tabular-nums">{localPrice(setup.sl)}</td>
+                  <td className="truncate px-2 py-2 tabular-nums">{localPrice(setup.tp1)}</td>
+                  <td className="truncate px-2 py-2 tabular-nums">{localPrice(setup.tp2)}</td>
+                  <td className="truncate px-2 py-2 tabular-nums">{localPrice(setup.tp3)}</td>
+                  <td className="truncate px-2 py-2 tabular-nums">{localPrice(Math.abs(setup.entry - (setup.initialSl ?? setup.sl)))}</td>
+                  <td className="truncate px-2 py-2">{Object.values(setup.confluence).filter(Boolean).length}/5</td>
+                  <td className="truncate px-2 py-2"><span className={`rounded-full border px-1.5 py-0.5 text-[9px] font-semibold ${statusStyle(setup.status)}`}>{setup.status}</span></td>
+                  <td className="truncate px-2 py-2 tabular-nums text-slate-500">{new Date(setup.createdAt).toLocaleString('en-MY', { timeZone: 'Asia/Kuala_Lumpur', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</td>
                 </tr>
               )) : (
                 <tr><td colSpan={historyColumns.length} className="px-2 py-8 text-center text-xs text-slate-500">No signals match these filters.</td></tr>
               )}
             </tbody>
           </table>
+        </div>
+        <div className="space-y-2 sm:hidden">
+          {filteredHistory.length ? filteredHistory.slice(0, 30).map(setup => (
+            <article key={setup.id} className="rounded-xl border border-navyLine bg-navyBg p-3">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <span className="truncate text-xs font-semibold text-white">{setup.method} · <span className={setup.direction === 'BUY' ? 'text-profit' : 'text-loss'}>{setup.direction}</span></span>
+                <span className={`rounded-full border px-2 py-0.5 text-[9px] ${statusStyle(setup.status)}`}>{setup.status}</span>
+              </div>
+              <div className="grid grid-cols-3 gap-x-2 gap-y-2 text-[10px]">
+                {[
+                  ['Entry', setup.entry], ['SL', setup.sl], ['TP1', setup.tp1], ['TP2', setup.tp2], ['TP3', setup.tp3],
+                  ['Risk ($)', Math.abs(setup.entry - (setup.initialSl ?? setup.sl))],
+                ].map(([label, value]) => <div key={String(label)} className="min-w-0"><span className="text-slate-500">{label}</span><div className="truncate font-medium tabular-nums text-slate-200">{localPrice(Number(value))}</div></div>)}
+                <div><span className="text-slate-500">Score (x/5)</span><div className="font-medium text-mint">{Object.values(setup.confluence).filter(Boolean).length}/5</div></div>
+                <div className="col-span-2 min-w-0"><span className="text-slate-500">Time</span><div className="truncate text-slate-300">{new Date(setup.createdAt).toLocaleString('en-MY', { timeZone: 'Asia/Kuala_Lumpur', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</div></div>
+              </div>
+            </article>
+          )) : <div className="py-8 text-center text-xs text-slate-500">No signals match these filters.</div>}
         </div>
       </section>
     </section>
