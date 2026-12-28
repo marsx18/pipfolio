@@ -300,7 +300,9 @@ export function detectSetups(
 
   const existing = options.existingSetups ?? [];
   const activeStatuses: SetupStatus[] = ['PENDING', 'ONGOING', 'TP1 HIT'];
-  let activeCount = existing.filter(setup => activeStatuses.includes(setup.status)).length;
+  let activeCount = existing.filter(setup =>
+    setup.timeframe === timeframe && activeStatuses.includes(setup.status),
+  ).length;
   const maxActive = options.maxActiveSetups ?? 2;
   const cooldown = options.cooldownBars ?? 8;
   const lastTime = candles[candles.length - 1].time;
@@ -308,8 +310,11 @@ export function detectSetups(
 
   for (const candidate of candidates) {
     if (activeCount >= maxActive) break;
-    const hasSameCandleSignal = existing.some(setup => setup.createdAt === candidate.createdAt) ||
-      accepted.some(setup => setup.createdAt === candidate.createdAt);
+    const hasSameCandleSignal = existing.some(setup =>
+      setup.timeframe === candidate.timeframe && setup.createdAt === candidate.createdAt,
+    ) || accepted.some(setup =>
+      setup.timeframe === candidate.timeframe && setup.createdAt === candidate.createdAt,
+    );
     if (hasSameCandleSignal) continue;
 
     const coolingDown = existing.some(setup =>
@@ -335,7 +340,8 @@ export function updateSetupWithCandle(setup: Setup, candle: Candle, timeframe: B
   const touchedEntry = isBuy
     ? candle.low <= setup.entry && candle.high >= setup.entry
     : candle.high >= setup.entry && candle.low <= setup.entry;
-  if (setup.status === 'PENDING' && !touchedEntry) return setup;
+  const hasRProgress = candle.close !== setup.entry;
+  if (setup.status === 'PENDING' && !touchedEntry && !hasRProgress) return setup;
   const active = setup.status === 'PENDING' ? { ...setup, status: 'ONGOING' as const } : setup;
   const stopped = isBuy ? candle.low <= active.sl : candle.high >= active.sl;
   if (stopped) {
