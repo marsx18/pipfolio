@@ -9,7 +9,7 @@ import {
 } from 'lightweight-charts';
 import {
   BOT_METHODS, BOT_TIMEFRAMES, createSimulationCandles, detectSetups, mergeSetups,
-  nextSimulationCandle, updateSetupWithCandle,
+  getHistorySetupStatus, nextSimulationCandle, updateSetupWithCandle,
   type BotMethod, type BotTimeframe, type Candle, type Setup, type SetupDetectionOptions, type SetupFeedMode, type SetupStatus,
 } from '../utils/setupDetector';
 
@@ -157,6 +157,12 @@ function statusStyle(status: SetupStatus): string {
   return 'border-amber-400/40 bg-amber-400/10 text-amber-300';
 }
 
+function historyStatusStyle(setup: Setup): string {
+  return getHistorySetupStatus(setup) === 'BREAKEVEN'
+    ? 'border-slate-400/30 bg-slate-400/10 text-slate-300'
+    : statusStyle(setup.status);
+}
+
 function toLiveCandle(values: { datetime: string; open: string; high: string; low: string; close: string }): Candle {
   const time = Date.parse(`${values.datetime.replace(' ', 'T')}+08:00`);
   return {
@@ -289,7 +295,7 @@ function CandleChart({
         visible: true,
         autoScale: true,
         borderColor: '#23364C',
-        scaleMargins: { top: 0.1, bottom: 0.12 },
+        scaleMargins: { top: 0.1, bottom: 0.18 },
       },
       leftPriceScale: { visible: false },
       timeScale: {
@@ -373,7 +379,7 @@ function CandleChart({
     if (firstTimeRef.current === null || timeframeRef.current !== timeframe) {
       series.setData(data);
       chart.timeScale().fitContent();
-      chart.timeScale().setVisibleLogicalRange({ from: -2, to: data.length + 6 });
+      chart.timeScale().setVisibleLogicalRange({ from: -5, to: data.length + 6 });
     } else if (firstTime !== firstTimeRef.current || lastTime < (lastTimeRef.current ?? 0)) {
       series.setData(data);
     } else {
@@ -418,7 +424,7 @@ function CandleChart({
     }
     chartRef.current?.priceScale('right').applyOptions({
       autoScale: true,
-      scaleMargins: { top: 0.16, bottom: 0.16 },
+      scaleMargins: { top: 0.16, bottom: 0.2 },
     });
   }, [setup]);
 
@@ -1100,6 +1106,7 @@ export default function EntryBot() {
               )}
               {error && <p role="status" className="text-[11px] text-amber-300">{error}</p>}
               <p className="text-[10px] text-slate-500">Signals are paper-only and stored in this browser. Live data requires your Twelve Data key; without it, the chart stays in Simulation mode. News-clear uses your manual calendar check; no news feed is connected.</p>
+              <p className="text-[10px] text-slate-600">Includes $0.30 simulated spread.</p>
             </div>
           </div>
 
@@ -1235,7 +1242,7 @@ export default function EntryBot() {
                   <td className="truncate px-1 py-1.5 tabular-nums">{localPrice(setup.tp3)}</td>
                   <td className="truncate px-1 py-1.5 tabular-nums">{localPrice(Math.abs(setup.entry - (setup.initialSl ?? setup.sl)))}</td>
                   <td className="truncate px-1 py-1.5">{Object.values(setup.confluence).filter(Boolean).length}/5</td>
-                  <td className="truncate px-1 py-1.5"><span className={`rounded-full border px-1 py-0.5 text-[9px] font-semibold ${statusStyle(setup.status)}`}>{setup.status}</span></td>
+                  <td className="truncate px-1 py-1.5"><span className={`rounded-full border px-1 py-0.5 text-[9px] font-semibold ${historyStatusStyle(setup)}`}>{getHistorySetupStatus(setup)}</span></td>
                   <td className="truncate px-1 py-1.5 tabular-nums text-slate-500">{new Date(setup.createdAt).toLocaleString('en-MY', { timeZone: 'Asia/Kuala_Lumpur', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</td>
                 </tr>
               )) : (
@@ -1249,7 +1256,7 @@ export default function EntryBot() {
             <article key={setup.id} className="rounded-xl border border-navyLine bg-navyBg p-3">
               <div className="mb-2 flex items-center justify-between gap-2">
                 <span className="truncate text-xs font-semibold text-white">{setup.method} · {setup.timeframe} · <span className={setup.direction === 'BUY' ? 'text-profit' : 'text-loss'}>{setup.direction}</span></span>
-                <span className={`rounded-full border px-2 py-0.5 text-[9px] ${statusStyle(setup.status)}`}>{setup.status}</span>
+                <span className={`rounded-full border px-2 py-0.5 text-[9px] ${historyStatusStyle(setup)}`}>{getHistorySetupStatus(setup)}</span>
               </div>
               <div className="grid grid-cols-3 gap-x-2 gap-y-2 text-[10px]">
                 {[

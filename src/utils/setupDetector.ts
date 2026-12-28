@@ -3,6 +3,40 @@ export type BotTimeframe = 'M5' | 'M15' | 'H1' | 'H4';
 export type BotDirection = 'BUY' | 'SELL';
 export type SetupStatus = 'PENDING' | 'ONGOING' | 'TP1 HIT' | 'TP2 HIT' | 'TP3 HIT' | 'CUT LOSS' | 'EXPIRED';
 export type SetupFeedMode = 'LIVE' | 'SIMULATION';
+export const SPREAD_BUFFER_USD = 0.30;
+
+export type HistorySetupStatus = SetupStatus | 'BREAKEVEN';
+
+export function getHistorySetupStatus(setup: Setup): HistorySetupStatus {
+  if (
+    setup.status === 'CUT LOSS' &&
+    (setup.resultR === 0 || (setup.resultR === undefined && Math.abs(setup.sl - setup.entry) <= 0.05))
+  ) return 'BREAKEVEN';
+  return setup.status;
+}
+
+export function setupEntryFilled(setup: Setup, candle: Candle): boolean {
+  // Candles are bid-priced: BUY limits fill only when the ask-side range (bid + spread) crosses Entry.
+  const askLow = candle.low + SPREAD_BUFFER_USD;
+  const askHigh = candle.high + SPREAD_BUFFER_USD;
+  return setup.direction === 'BUY'
+    ? askLow <= setup.entry && askHigh >= setup.entry
+    : candle.low <= setup.entry && candle.high >= setup.entry;
+}
+
+export function setupStopHit(setup: Setup, candle: Candle, stop = setup.sl): boolean {
+  // BUY exits sell at bid; SELL exits buy at ask (bid + spread).
+  return setup.direction === 'BUY'
+    ? candle.low <= stop
+    : candle.high + SPREAD_BUFFER_USD >= stop;
+}
+
+export function setupTargetHit(setup: Setup, candle: Candle, target: number): boolean {
+  // BUY targets are reached at bid; SELL targets are reached at ask (bid + spread).
+  return setup.direction === 'BUY'
+    ? candle.high >= target
+    : candle.low + SPREAD_BUFFER_USD <= target;
+}
 
 export interface Candle {
   time: number;
@@ -349,10 +383,10 @@ export function updateSetupWithCandle(setup: Setup, candle: Candle, timeframe: B
     const interval = timeframeMilliseconds[timeframe];
     if (candle.time <= setup.createdAt) return setup;
     const risk = Math.abs(setup.entry - setup.initialSl);
-    const touchedEntry = isBuy
-      ? candle.low <= setup.entry && candle.high >= setup.entry
-      : candle.high >= setup.entry && candle.low <= setup.entry;
-    const movedOneR = isBuy ? candle.high >= setup.entry + risk : candle.low <= setup.entry - risk;
+    const touchedEntry = setupEntryFilled(setup, candle);
+    const movedOneR = isBuy
+      ? setupTargetHit(setup, candle, setup.entry + risk)
+      : setupTargetHit(setup, candle, setup.entry - risk);
     if (candle.time - setup.createdAt > interval * 12 || (!touchedEntry && movedOneR)) {
       return { ...setup, status: 'EXPIRED' };
     }
@@ -360,13 +394,13 @@ export function updateSetupWithCandle(setup: Setup, candle: Candle, timeframe: B
   }
 
   const active = setup.status === 'PENDING' ? { ...setup, status: 'ONGOING' as const } : setup;
-  const stopped = isBuy ? candle.low <= active.sl : candle.high >= active.sl;
+  const stopped = setupStopHit(active, candle, active.sl);
   if (stopped) {
     const breakeven = active.status === 'TP1 HIT' || active.status === 'TP2 HIT';
     return { ...active, status: 'CUT LOSS', resultR: breakeven ? 0 : -1 };
   }
 
-  const hit = (target: number) => isBuy ? candle.high >= target : candle.low <= target;
+  const hit = (target: number) => setupTargetHit(active, candle, target);
   if (hit(active.tp3)) return { ...active, status: 'TP3 HIT', resultR: 3.5 };
   if (hit(active.tp2)) return { ...active, status: 'TP2 HIT', sl: active.entry, resultR: 2.5 };
   if (hit(active.tp1)) return { ...active, status: 'TP1 HIT', sl: active.entry };
