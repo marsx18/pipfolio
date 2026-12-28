@@ -16,6 +16,7 @@ import {
 const SETUPS_STORAGE_KEY = 'pipfolio.entry-bot.setups.v1';
 const API_KEY_STORAGE_KEY = 'pipfolio.entry-bot.twelvedata-key.v1';
 const TIMEFRAME_API: Record<BotTimeframe, string> = { M5: '5min', M15: '15min', H1: '1h', H4: '4h' };
+const TIMEFRAME_MS: Record<BotTimeframe, number> = { M5: 5 * 60_000, M15: 15 * 60_000, H1: 60 * 60_000, H4: 4 * 60 * 60_000 };
 const DEFAULT_METHODS: BotMethod[] = ['FVG', 'IFVG', 'MSNR'];
 const STATUS_OPTIONS: SetupStatus[] = ['PENDING', 'ONGOING', 'TP1 HIT', 'TP2 HIT', 'TP3 HIT', 'CUT LOSS', 'EXPIRED'];
 const CONFLUENCE_LABELS = [
@@ -102,7 +103,7 @@ async function requestLiveCandles(key: string, timeframe: BotTimeframe): Promise
   const params = new URLSearchParams({
     symbol: 'XAU/USD',
     interval: TIMEFRAME_API[timeframe],
-    outputsize: '100',
+    outputsize: '200',
     timezone: 'Asia/Kuala_Lumpur',
     apikey: key,
   });
@@ -189,6 +190,11 @@ function CandleChart({
       borderDownColor: '#F87171',
       wickUpColor: '#4ADE80',
       wickDownColor: '#F87171',
+      lastValueVisible: true,
+      priceLineVisible: true,
+      priceLineColor: '#52D1B8',
+      priceLineStyle: LineStyle.Solid,
+      priceLineWidth: 1,
       priceFormat: { type: 'price', precision: 2, minMove: 0.01 },
     });
     const onCrosshairMove = (param: Parameters<typeof chart.subscribeCrosshairMove>[0] extends (arg: infer P) => void ? P : never) => {
@@ -243,16 +249,6 @@ function CandleChart({
     if (!series || !latest) return;
     priceLinesRef.current.forEach(line => series.removePriceLine(line));
     priceLinesRef.current = [];
-    priceLinesRef.current.push(series.createPriceLine({
-      price: latest.close,
-      color: '#52D1B8',
-      lineWidth: 1,
-      lineStyle: LineStyle.Solid,
-      axisLabelVisible: true,
-      axisLabelColor: '#52D1B8',
-      axisLabelTextColor: '#0A1522',
-      title: 'XAUUSD',
-    }));
 
     setups.slice(0, 2).forEach(setup => {
       const levels = [
@@ -289,6 +285,7 @@ function CandleChart({
 }
 export default function EntryBot() {
   const envApiKey = import.meta.env.VITE_TWELVE_DATA_KEY as string | undefined;
+  const normalizedEnvApiKey = envApiKey?.trim() || '';
   const [timeframe, setTimeframe] = useState<BotTimeframe>('M15');
   const [candles, setCandles] = useState<Candle[]>(() => createSimulationCandles(80, 'M15'));
   const [setups, setSetups] = useState<Setup[]>(loadStoredSetups);
@@ -297,8 +294,11 @@ export default function EntryBot() {
   const [newsClearConfirmed, setNewsClearConfirmed] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
-  const [apiKey, setApiKey] = useState(() => loadStoredApiKey(envApiKey || ''));
+  const [apiKey, setApiKey] = useState(() => loadStoredApiKey(''));
+  const [manualOverride, setManualOverride] = useState(!normalizedEnvApiKey);
   const [live, setLive] = useState(false);
+  const [liveStatus, setLiveStatus] = useState<'SIMULATION' | 'LIVE · REST' | 'LIVE · WS'>('SIMULATION');
+  const [liveConnection, setLiveConnection] = useState<{ key: string; timeframe: BotTimeframe } | null>(null);
   const [loadingLive, setLoadingLive] = useState(false);
   const [error, setError] = useState('');
   const [methodFilter, setMethodFilter] = useState<BotMethod | 'ALL'>('ALL');
@@ -307,8 +307,9 @@ export default function EntryBot() {
   const setupsRef = useRef(setups);
   const liveLastTime = useRef(0);
   const autoConnectTried = useRef(false);
-  const autoConnectKey = useRef(apiKey);
+  const socketRef = useRef<WebSocket | null>(null);
   const simulationIndex = useRef(80);
+  const activeLiveKey = manualOverride ? apiKey.trim() : normalizedEnvApiKey;
 
   useEffect(() => {
     candlesRef.current = candles;
@@ -340,6 +341,8 @@ export default function EntryBot() {
     cooldownBars: 8,
     maxActiveSetups: 2,
   });
+  const detectionOptionsRef = useRef(detectionOptions);
+  detectionOptionsRef.current = detectionOptions;
 
   const advanceOne = useCallback(() => {
     if (live) return;
@@ -360,6 +363,8 @@ export default function EntryBot() {
       setError('Enter a Twelve Data API key, or continue in Simulation mode.');
       return;
     }
+    setLiveConnection(null);
+    setLiveStatus(live ? 'LIVE · REST' : 'SIMULATION');
     setLoadingLive(true);
     setError('');
     try {
@@ -381,12 +386,16 @@ export default function EntryBot() {
       setCandles(loaded);
       setSetups(updated);
       setLive(true);
+      setLiveStatus('LIVE · REST');
+      setLiveConnection({ key: key.trim(), timeframe: selectedTimeframe });
       setPlaying(false);
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : 'Live candle request failed.';
       setError(`${message} Switched to Simulation mode.`);
       liveLastTime.current = 0;
       setLive(false);
+      setLiveStatus('SIMULATION');
+      setLiveConnection(null);
       setPlaying(false);
       const simulation = createSimulationCandles(80, selectedTimeframe);
       candlesRef.current = simulation;
@@ -394,19 +403,92 @@ export default function EntryBot() {
     } finally {
       setLoadingLive(false);
     }
-  }, [enabledMethods, minConfluence, newsClearConfirmed, timeframe]);
+  }, [enabledMethods, live, minConfluence, newsClearConfirmed, timeframe]);
 
   useEffect(() => {
-    if (!autoConnectKey.current || autoConnectTried.current) return;
+    if (autoConnectTried.current) return;
     autoConnectTried.current = true;
-    void connectLive(autoConnectKey.current, timeframe);
-  }, [connectLive, timeframe]);
+    const key = normalizedEnvApiKey || loadStoredApiKey('');
+    if (key) void connectLive(key, timeframe);
+  }, [connectLive, normalizedEnvApiKey, timeframe]);
 
   useEffect(() => {
-    if (!live || !apiKey) return undefined;
-    const timer = window.setInterval(() => { void connectLive(apiKey, timeframe); }, 60_000);
-    return () => window.clearInterval(timer);
-  }, [apiKey, connectLive, live, timeframe]);
+    if (!live || !liveConnection) return undefined;
+    const socket = new WebSocket(`wss://ws.twelvedata.com/v1/quotes/price?apikey=${encodeURIComponent(liveConnection.key)}`);
+    socketRef.current = socket;
+
+    socket.onopen = () => {
+      if (socketRef.current !== socket) return;
+      socket.send(JSON.stringify({ action: 'subscribe', params: { symbols: 'XAU/USD' } }));
+      setLiveStatus('LIVE · WS');
+    };
+
+    socket.onmessage = event => {
+      if (socketRef.current !== socket) return;
+      let payload: unknown;
+      try {
+        payload = JSON.parse(String(event.data));
+      } catch {
+        return;
+      }
+      if (!payload || typeof payload !== 'object' || !('price' in payload)) return;
+      const price = Number(payload.price);
+      if (!Number.isFinite(price) || price <= 0) return;
+      const rawTimestamp = 'timestamp' in payload ? Number(payload.timestamp) : Date.now();
+      const timestamp = Number.isFinite(rawTimestamp) ? (rawTimestamp > 1e12 ? rawTimestamp : rawTimestamp * 1000) : Date.now();
+      const interval = TIMEFRAME_MS[liveConnection.timeframe];
+      const candleTime = Math.floor(timestamp / interval) * interval;
+      const previousCandles = candlesRef.current;
+      const previous = previousCandles[previousCandles.length - 1];
+      if (!previous || candleTime < previous.time) return;
+
+      let updated: Setup[] = setupsRef.current;
+      let nextCandle: Candle;
+      if (candleTime > previous.time) {
+        updated = updated.map(setup => updateSetupWithCandle(setup, previous, liveConnection.timeframe));
+        updated = mergeSetups(updated, detectSetups(previousCandles, liveConnection.timeframe, detectionOptionsRef.current(updated)));
+        nextCandle = { time: candleTime, open: price, high: price, low: price, close: price };
+      } else {
+        nextCandle = {
+          time: previous.time,
+          open: previous.open,
+          high: Math.max(previous.high, price),
+          low: Math.min(previous.low, price),
+          close: price,
+        };
+      }
+
+      const nextCandles = candleTime > previous.time
+        ? [...previousCandles.slice(-199), nextCandle]
+        : [...previousCandles.slice(0, -1), nextCandle];
+      candlesRef.current = nextCandles;
+      setCandles(nextCandles);
+      if (updated !== setupsRef.current) {
+        setupsRef.current = updated;
+        setSetups(updated);
+      }
+    };
+
+    socket.onerror = () => {
+      if (socketRef.current !== socket) return;
+      setLiveStatus('LIVE · REST');
+      setError('WebSocket unavailable; using the last REST candle data.');
+    };
+
+    socket.onclose = () => {
+      if (socketRef.current !== socket) return;
+      socketRef.current = null;
+      setLiveStatus('LIVE · REST');
+    };
+
+    return () => {
+      if (socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ action: 'unsubscribe', params: { symbols: 'XAU/USD' } }));
+      }
+      if (socketRef.current === socket) socketRef.current = null;
+      socket.close();
+    };
+  }, [live, liveConnection]);
 
   useEffect(() => {
     if (!playing || live) return undefined;
@@ -447,6 +529,8 @@ export default function EntryBot() {
   const resetSimulation = () => {
     setPlaying(false);
     setLive(false);
+    setLiveStatus('SIMULATION');
+    setLiveConnection(null);
     liveLastTime.current = 0;
     const next = createSimulationCandles(80, timeframe);
     simulationIndex.current = 80;
@@ -458,9 +542,12 @@ export default function EntryBot() {
     setTimeframe(nextTimeframe);
     setPlaying(false);
     liveLastTime.current = 0;
-    if (live && apiKey.trim()) {
-      void connectLive(apiKey, nextTimeframe);
+    if (live && activeLiveKey) {
+      void connectLive(activeLiveKey, nextTimeframe);
     } else {
+      setLive(false);
+      setLiveStatus('SIMULATION');
+      setLiveConnection(null);
       const next = createSimulationCandles(80, nextTimeframe);
       simulationIndex.current = 80;
       candlesRef.current = next;
@@ -498,8 +585,8 @@ export default function EntryBot() {
         </div>
         <div className="flex flex-wrap gap-2">
           <span className="inline-flex items-center gap-1.5 rounded-full border border-mint/30 bg-mint/10 px-2.5 py-1 text-[10px] font-bold tracking-wide text-mint"><Activity className="h-3 w-3" /> SIGNAL / PAPER MODE</span>
-          <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-bold tracking-wide ${live ? 'border-profit/30 bg-profit/10 text-profit' : 'border-violetSoft/30 bg-violetSoft/10 text-violetSoft'}`}>
-            <span className={`h-1.5 w-1.5 rounded-full ${live ? 'bg-profit' : 'bg-violetSoft'}`} /> {live ? 'LIVE' : 'SIMULATION'}
+          <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-bold tracking-wide ${liveStatus === 'SIMULATION' ? 'border-violetSoft/30 bg-violetSoft/10 text-violetSoft' : 'border-profit/30 bg-profit/10 text-profit'}`}>
+            <span className={`h-1.5 w-1.5 rounded-full ${liveStatus === 'SIMULATION' ? 'bg-violetSoft' : 'bg-profit'}`} /> {liveStatus}
           </span>
         </div>
       </header>
@@ -552,14 +639,24 @@ export default function EntryBot() {
                   I checked the calendar; no high-impact news
                 </label>
               </div>
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <div className="flex min-w-0 flex-1 items-center gap-2">
-                  <label htmlFor="entry-bot-api-key" className="shrink-0 text-[11px] text-slate-500">Twelve Data key</label>
-                  <input id="entry-bot-api-key" type="password" autoComplete="off" value={apiKey} onChange={event => setApiKey(event.target.value)} placeholder="Optional" className="min-w-0 flex-1 rounded-lg border border-navyLine bg-navyBg px-2.5 py-1.5 text-xs text-white placeholder:text-slate-600" />
-                  <button onClick={() => void connectLive(apiKey)} disabled={loadingLive || !apiKey.trim()} className="shrink-0 rounded-lg border border-navyLine bg-navyBg px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-mint/50 disabled:opacity-40">{loadingLive ? 'Loading…' : 'Connect Live'}</button>
-                </div>
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                {normalizedEnvApiKey && !manualOverride ? (
+                  <div className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg border border-profit/20 bg-profit/5 px-3 py-2">
+                    <span className="truncate text-[11px] font-medium text-profit">{live ? 'Connected via env key' : loadingLive ? 'Connecting via env key…' : 'Environment key configured'}</span>
+                    <button onClick={() => setManualOverride(true)} className="shrink-0 text-[11px] text-slate-400 underline underline-offset-2 hover:text-white">Use manual key</button>
+                  </div>
+                ) : (
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <label htmlFor="entry-bot-api-key" className="shrink-0 text-[11px] text-slate-500">Twelve Data key</label>
+                    <input id="entry-bot-api-key" type="password" autoComplete="off" value={apiKey} onChange={event => setApiKey(event.target.value)} placeholder="Optional" className="min-w-0 flex-1 rounded-lg border border-navyLine bg-navyBg px-2.5 py-1.5 text-xs text-white placeholder:text-slate-600" />
+                    <button onClick={() => void connectLive(activeLiveKey)} disabled={loadingLive || !activeLiveKey} className="shrink-0 rounded-lg border border-navyLine bg-navyBg px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-mint/50 disabled:opacity-40">{loadingLive ? 'Loading…' : 'Connect Live'}</button>
+                    {normalizedEnvApiKey && manualOverride && (
+                      <button onClick={() => { setManualOverride(false); void connectLive(normalizedEnvApiKey); }} disabled={loadingLive} className="shrink-0 text-[11px] text-slate-400 underline underline-offset-2 hover:text-white">Use env key</button>
+                    )}
+                  </div>
+                )}
               </div>
-              {!live && (
+              {!live && !(normalizedEnvApiKey && !manualOverride) && (
                 <p className="text-[10px] leading-relaxed text-slate-500">
                   For real live XAUUSD candles, <a href="https://twelvedata.com/pricing" target="_blank" rel="noreferrer" className="text-mint underline underline-offset-2">get a free Twelve Data API key</a>, paste it above, then connect. The key stays in this browser&apos;s localStorage.
                 </p>
@@ -654,7 +751,7 @@ export default function EntryBot() {
           </div>
         </div>
         <div className="hidden min-w-0 overflow-x-auto sm:block">
-          <table className="w-full min-w-[1120px] table-fixed text-left text-[10px] lg:text-xs">
+          <table className="w-full min-w-[1120px] table-fixed text-left text-[11px]">
             <thead className="border-b border-navyLine text-slate-500">
               <tr>{historyColumns.map(column => <th key={column} className="px-2 py-2 font-medium">{column === 'Score' ? 'Score (x/5)' : column}</th>)}</tr>
             </thead>
