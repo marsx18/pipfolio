@@ -70,7 +70,7 @@ export default function MT5ImportModal({
               const val = Number(e.target.value);
               setMt5Offset(val);
               if (mt5RawText) runMt5Parse(mt5RawText, mt5FileName, mt5Unit, val);
-            }} className="w-full rounded-lg border border-navyLine bg-navyBg px-3 py-2 text-xs sm:text-sm text-white">
+            }} className="w-full rounded-lg border border-navyLine bg-navyBg px-3 py-2 pr-8 text-xs sm:text-sm text-white">
               <option value={5}>+5 hrs (Server GMT+3 → MYT)</option>
               <option value={6}>+6 hrs (Server GMT+2 → MYT)</option>
               <option value={8}>+8 hrs (Server UTC/GMT+0 → MYT)</option>

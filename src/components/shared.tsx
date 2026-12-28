@@ -60,9 +60,9 @@ export function fmtMoney(uscVal: number, cur: Currency, withSign = true): string
   const sign = withSign ? (raw > 0 ? '+' : raw < 0 ? '-' : '') : (raw < 0 ? '-' : '');
   if (cur === 'USC') {
     const abs = Math.abs(raw);
-    return `${sign}${abs >= 1000 ? abs.toLocaleString('en-US', { maximumFractionDigits: 1 }) : abs.toFixed(abs % 1 === 0 ? 0 : 1)} USC`;
+    return `${sign}${abs.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} USC`;
   }
-  return `${sign}$${Math.abs(raw).toFixed(2)}`;
+  return `${sign}$${(Math.round(Math.abs(raw) * 100) / 100).toFixed(2)}`;
 }
 
 export function fmtDisplayMoney(val: number, cur: Currency, withSign = true): string {
@@ -70,9 +70,9 @@ export function fmtDisplayMoney(val: number, cur: Currency, withSign = true): st
   const sign = withSign ? (raw > 0 ? '+' : raw < 0 ? '-' : '') : (raw < 0 ? '-' : '');
   const abs = Math.abs(raw);
   if (cur === 'USC') {
-    return `${sign}${abs >= 1000 ? abs.toLocaleString('en-US', { maximumFractionDigits: 1 }) : abs.toFixed(abs % 1 === 0 ? 0 : 1)} USC`;
+    return `${sign}${abs.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} USC`;
   }
-  return `${sign}$${abs.toFixed(2)}`;
+  return `${sign}$${(Math.round(abs * 100) / 100).toFixed(2)}`;
 }
 
 export function fmtCompactNum(raw: number, cur: Currency, includeSymbol = true): string {
@@ -108,7 +108,7 @@ export function fmtMonthShort(ym: string): string {
 export function fmtSecondary(uscVal: number, cur: Currency): string {
   const num = Number(uscVal || 0);
   if (cur === 'USC') return `≈ ${num >= 0 ? '+' : '-'}$${Math.abs(num / 100).toFixed(2)} USD`;
-  return `≈ ${num >= 0 ? '+' : '-'}${Math.abs(num).toFixed(0)} USC`;
+  return `≈ ${num >= 0 ? '+' : '-'}${Math.abs(num).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} USC`;
 }
 
 export function computeStats(list: TradingDay[]): DashboardStats {

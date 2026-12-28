@@ -94,7 +94,7 @@ export default function Analytics({
                   <tr key={name}>
                     <td className="py-2.5 pr-2 text-slate-200">{name}</td>
                     <td className="py-2.5 px-2 text-center tabular text-slate-400">{s.days}</td>
-                    <td className="py-2.5 px-2 text-center tabular">{s.wins + s.losses > 0 ? ((s.wins / (s.wins + s.losses)) * 100).toFixed(0) : 0}%</td>
+                    <td className="py-2.5 px-2 text-center tabular">{s.wins + s.losses > 0 ? ((s.wins / (s.wins + s.losses)) * 100).toFixed(1) : '0.0'}%</td>
                     <td className={`py-2.5 pl-2 text-right font-semibold tabular whitespace-nowrap ${s.pnl >= 0 ? 'text-profit' : 'text-loss'}`}>{fmtMoney(s.pnl, cur)}</td>
                   </tr>
                 ))}
@@ -107,7 +107,7 @@ export default function Analytics({
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <h2 className="text-sm font-semibold text-white">Cumulative Monthly Trend ({cur})</h2>
           <div className="flex items-center gap-3 text-[11px] text-slate-400">
-            <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-sm bg-profit" /> Monthly</span>
+            <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-sm bg-mint" /> Monthly</span>
             <span className="inline-flex items-center gap-1"><span className="h-0.5 w-3 rounded bg-mint" /> Cumulative</span>
           </div>
         </div>
@@ -128,7 +128,7 @@ export default function Analytics({
                   content={<ChartTooltip cur={cur} labelMap={{ monthly: 'Monthly P/L', cumulative: 'Cumulative' }} titleFormatter={(lbl, row) => row?.month ? `${fmtMonthShort(row.month)} (${row.month})` : String(lbl || '')} />}
                 />
                 <Bar dataKey="monthly" maxBarSize={44} radius={[4, 4, 0, 0]}>
-                  {allMonthsData.map((d, i) => <Cell key={i} fill={d.monthly >= 0 ? '#4ADE80' : '#F87171'} />)}
+                  {allMonthsData.map((d, i) => <Cell key={i} fill={d.monthly >= 0 ? '#52D1B8' : '#F87171'} />)}
                 </Bar>
                 <Line type="monotone" dataKey="cumulative" stroke="#52D1B8" strokeWidth={2.5} dot={{ r: 3.5, fill: '#52D1B8', stroke: '#0A1522', strokeWidth: 1.5 }} activeDot={{ r: 5, fill: '#52D1B8', stroke: '#0A1522', strokeWidth: 2 }} />
               </ComposedChart>
