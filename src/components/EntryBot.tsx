@@ -17,6 +17,7 @@ const SETUPS_STORAGE_KEY = 'pipfolio.entry-bot.setups.v1';
 const API_KEY_STORAGE_KEY = 'pipfolio.entry-bot.twelvedata-key.v1';
 const TIMEFRAME_API: Record<BotTimeframe, string> = { M5: '5min', M15: '15min', H1: '1h', H4: '4h' };
 const TIMEFRAME_MS: Record<BotTimeframe, number> = { M5: 5 * 60_000, M15: 15 * 60_000, H1: 60 * 60_000, H4: 4 * 60 * 60_000 };
+const LIVE_REQUEST_INTERVAL_MS = 8_000;
 const DEFAULT_METHODS: BotMethod[] = ['FVG', 'IFVG', 'MSNR'];
 const STATUS_OPTIONS: SetupStatus[] = ['PENDING', 'ONGOING', 'TP1 HIT', 'TP2 HIT', 'TP3 HIT', 'CUT LOSS', 'EXPIRED'];
 const CONFLUENCE_LABELS = [
@@ -124,12 +125,21 @@ async function requestLiveCandles(key: string, timeframe: BotTimeframe): Promise
   return candles;
 }
 
+let lastLiveRequestAt = 0;
+
+async function requestLiveCandlesThrottled(key: string, timeframe: BotTimeframe): Promise<Candle[]> {
+  const wait = Math.max(0, LIVE_REQUEST_INTERVAL_MS - (Date.now() - lastLiveRequestAt));
+  if (wait > 0) await new Promise(resolve => window.setTimeout(resolve, wait));
+  lastLiveRequestAt = Date.now();
+  return requestLiveCandles(key, timeframe);
+}
+
 function CandleChart({
   candles,
-  setups,
+  setup,
 }: {
   candles: Candle[];
-  setups: Setup[];
+  setup: Setup | null;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -137,6 +147,7 @@ function CandleChart({
   const priceLinesRef = useRef<IPriceLine[]>([]);
   const firstTimeRef = useRef<number | null>(null);
   const lastTimeRef = useRef<number | null>(null);
+  const setupLevelsRef = useRef<number[]>([]);
   const [crosshairData, setCrosshairData] = useState<CandlestickData<Time> | null>(null);
   const latest = candles[candles.length - 1];
 
@@ -196,6 +207,18 @@ function CandleChart({
       priceLineStyle: LineStyle.Solid,
       priceLineWidth: 1,
       priceFormat: { type: 'price', precision: 2, minMove: 0.01 },
+      autoscaleInfoProvider: original => {
+        const info = original();
+        const levels = setupLevelsRef.current;
+        if (!info || levels.length === 0) return info;
+        const minValue = Math.min(info.priceRange.minValue, ...levels);
+        const maxValue = Math.max(info.priceRange.maxValue, ...levels);
+        const padding = Math.max((maxValue - minValue) * 0.12, 0.5);
+        return {
+          ...info,
+          priceRange: { minValue: minValue - padding, maxValue: maxValue + padding },
+        };
+      },
     });
     const onCrosshairMove = (param: Parameters<typeof chart.subscribeCrosshairMove>[0] extends (arg: infer P) => void ? P : never) => {
       const data = param.seriesData.get(series);
@@ -246,17 +269,21 @@ function CandleChart({
 
   useEffect(() => {
     const series = seriesRef.current;
-    if (!series || !latest) return;
+    if (!series) return;
     priceLinesRef.current.forEach(line => series.removePriceLine(line));
     priceLinesRef.current = [];
 
-    setups.slice(0, 2).forEach(setup => {
+    setupLevelsRef.current = setup
+      ? [setup.entry, setup.sl, setup.tp1, setup.tp2, setup.tp3]
+      : [];
+    if (setup) {
+      const currentSetup = setup;
       const levels = [
-        { name: setup.status === 'TP1 HIT' ? 'Entry / SL → BE' : 'Entry', value: setup.entry, color: setup.status === 'TP1 HIT' ? '#52D1B8' : '#60A5FA', style: LineStyle.Solid },
-        ...(setup.status === 'TP1 HIT' ? [] : [{ name: 'SL', value: setup.sl, color: '#F87171', style: LineStyle.Dashed }]),
-        { name: 'TP1', value: setup.tp1, color: '#52D1B8', style: LineStyle.Dotted },
-        { name: 'TP2', value: setup.tp2, color: '#52D1B8', style: LineStyle.Dashed },
-        { name: 'TP3', value: setup.tp3, color: '#4ADE80', style: LineStyle.Solid },
+        { name: currentSetup.status === 'TP1 HIT' ? 'Entry / SL → BE' : 'Entry', value: currentSetup.entry, color: currentSetup.status === 'TP1 HIT' ? '#52D1B8' : '#60A5FA', style: LineStyle.Solid },
+        ...(currentSetup.status === 'TP1 HIT' ? [] : [{ name: 'SL', value: currentSetup.sl, color: '#F87171', style: LineStyle.Dashed }]),
+        { name: 'TP1', value: currentSetup.tp1, color: '#52D1B8', style: LineStyle.Dotted },
+        { name: 'TP2', value: currentSetup.tp2, color: '#52D1B8', style: LineStyle.Dashed },
+        { name: 'TP3', value: currentSetup.tp3, color: '#4ADE80', style: LineStyle.Solid },
       ];
       levels.forEach(level => priceLinesRef.current.push(series.createPriceLine({
         price: level.value,
@@ -266,10 +293,14 @@ function CandleChart({
         axisLabelVisible: true,
         axisLabelColor: level.color,
         axisLabelTextColor: '#0A1522',
-        title: `${setup.direction} ${level.name}`,
+        title: `${currentSetup.direction} ${level.name}`,
       })));
+    }
+    chartRef.current?.priceScale('right').applyOptions({
+      autoScale: true,
+      scaleMargins: { top: 0.16, bottom: 0.16 },
     });
-  }, [latest, setups]);
+  }, [setup]);
 
   return (
     <div className="w-full min-w-0 overflow-hidden rounded-xl border border-navyLine bg-[#0A1522]">
@@ -288,7 +319,11 @@ export default function EntryBot() {
   const normalizedEnvApiKey = envApiKey?.trim() || '';
   const [timeframe, setTimeframe] = useState<BotTimeframe>('M15');
   const [candles, setCandles] = useState<Candle[]>(() => createSimulationCandles(80, 'M15'));
+  const [candleCache, setCandleCache] = useState<Partial<Record<BotTimeframe, Candle[]>>>(() => ({
+    M15: createSimulationCandles(80, 'M15'),
+  }));
   const [setups, setSetups] = useState<Setup[]>(loadStoredSetups);
+  const [selectedSetupId, setSelectedSetupId] = useState<string | null>(null);
   const [enabledMethods, setEnabledMethods] = useState<BotMethod[]>(DEFAULT_METHODS);
   const [minConfluence, setMinConfluence] = useState<3 | 4 | 5>(4);
   const [newsClearConfirmed, setNewsClearConfirmed] = useState(false);
@@ -300,20 +335,35 @@ export default function EntryBot() {
   const [liveStatus, setLiveStatus] = useState<'SIMULATION' | 'LIVE · REST' | 'LIVE · WS'>('SIMULATION');
   const [liveConnection, setLiveConnection] = useState<{ key: string; timeframe: BotTimeframe } | null>(null);
   const [loadingLive, setLoadingLive] = useState(false);
+  const [scanProgress, setScanProgress] = useState('');
   const [error, setError] = useState('');
   const [methodFilter, setMethodFilter] = useState<BotMethod | 'ALL'>('ALL');
   const [statusFilter, setStatusFilter] = useState<SetupStatus | 'ALL'>('ALL');
   const candlesRef = useRef(candles);
+  const candleCacheRef = useRef(candleCache);
   const setupsRef = useRef(setups);
   const liveLastTime = useRef(0);
   const autoConnectTried = useRef(false);
   const socketRef = useRef<WebSocket | null>(null);
   const simulationIndex = useRef(80);
+  const scanPromiseRef = useRef<Promise<void> | null>(null);
+  const timeframeRef = useRef(timeframe);
   const activeLiveKey = manualOverride ? apiKey.trim() : normalizedEnvApiKey;
+  timeframeRef.current = timeframe;
 
   useEffect(() => {
     candlesRef.current = candles;
   }, [candles]);
+
+  const rememberCandles = useCallback((selectedTimeframe: BotTimeframe, nextCandles: Candle[]) => {
+    const nextCache = { ...candleCacheRef.current, [selectedTimeframe]: nextCandles };
+    candleCacheRef.current = nextCache;
+    setCandleCache(nextCache);
+    if (timeframeRef.current === selectedTimeframe) {
+      candlesRef.current = nextCandles;
+      setCandles(nextCandles);
+    }
+  }, []);
 
   useEffect(() => {
     setupsRef.current = setups;
@@ -350,67 +400,97 @@ export default function EntryBot() {
     const next = nextSimulationCandle(current[current.length - 1], simulationIndex.current, timeframe);
     simulationIndex.current += 1;
     const expanded = [...current.slice(-119), next];
-    let updated = setupsRef.current.map(setup => updateSetupWithCandle(setup, next, timeframe));
+    let updated = setupsRef.current.map(setup => setup.timeframe === timeframe
+      ? updateSetupWithCandle(setup, next, timeframe)
+      : setup);
     updated = mergeSetups(updated, detectSetups(expanded, timeframe, detectionOptions(updated)));
     candlesRef.current = expanded;
     setupsRef.current = updated;
     setCandles(expanded);
+    rememberCandles(timeframe, expanded);
     setSetups(updated);
-  }, [enabledMethods, live, minConfluence, newsClearConfirmed, timeframe]);
+  }, [enabledMethods, live, minConfluence, newsClearConfirmed, rememberCandles, timeframe]);
 
-  const connectLive = useCallback(async (key: string, selectedTimeframe = timeframe) => {
-    if (!key.trim()) {
-      setError('Enter a Twelve Data API key, or continue in Simulation mode.');
-      return;
-    }
-    setLiveConnection(null);
-    setLiveStatus(live ? 'LIVE · REST' : 'SIMULATION');
-    setLoadingLive(true);
-    setError('');
-    try {
-      const loaded = await requestLiveCandles(key.trim(), selectedTimeframe);
-      let updated = setupsRef.current;
-      const newCandles = loaded.filter(candle => candle.time > liveLastTime.current);
-      if (liveLastTime.current === 0) {
-        updated = mergeSetups(updated, detectSetups(loaded, selectedTimeframe, detectionOptions(updated)));
-      } else {
-        for (const candle of newCandles) {
-          updated = updated.map(setup => updateSetupWithCandle(setup, candle, selectedTimeframe));
-          const throughCandle = loaded.filter(item => item.time <= candle.time);
-          updated = mergeSetups(updated, detectSetups(throughCandle, selectedTimeframe, detectionOptions(updated)));
-        }
-      }
-      liveLastTime.current = loaded[loaded.length - 1].time;
-      candlesRef.current = loaded;
-      setupsRef.current = updated;
-      setCandles(loaded);
-      setSetups(updated);
-      setLive(true);
-      setLiveStatus('LIVE · REST');
-      setLiveConnection({ key: key.trim(), timeframe: selectedTimeframe });
+  const scanAllTimeframes = useCallback((providedKey = activeLiveKey) => {
+    if (scanPromiseRef.current) return scanPromiseRef.current;
+    const key = providedKey.trim();
+    const scan = async () => {
+      setLoadingLive(true);
       setPlaying(false);
-    } catch (reason) {
-      const message = reason instanceof Error ? reason.message : 'Live candle request failed.';
-      setError(`${message} Switched to Simulation mode.`);
-      liveLastTime.current = 0;
       setLive(false);
-      setLiveStatus('SIMULATION');
       setLiveConnection(null);
-      setPlaying(false);
-      const simulation = createSimulationCandles(80, selectedTimeframe);
-      candlesRef.current = simulation;
-      setCandles(simulation);
-    } finally {
-      setLoadingLive(false);
-    }
-  }, [enabledMethods, live, minConfluence, newsClearConfirmed, timeframe]);
+      setLiveStatus('SIMULATION');
+      setError('');
+      let updated = setupsRef.current;
+      const successfulTimeframes = new Set<BotTimeframe>();
+      const failures: string[] = [];
+
+      try {
+        for (let index = 0; index < BOT_TIMEFRAMES.length; index += 1) {
+          const currentTimeframe = BOT_TIMEFRAMES[index];
+          setScanProgress(`Scanning ${currentTimeframe} (${index + 1}/${BOT_TIMEFRAMES.length})`);
+          let loaded: Candle[];
+          if (key) {
+            try {
+              loaded = await requestLiveCandlesThrottled(key, currentTimeframe);
+              successfulTimeframes.add(currentTimeframe);
+            } catch (reason) {
+              const message = reason instanceof Error ? reason.message : 'Twelve Data request failed.';
+              failures.push(`${currentTimeframe}: ${message}`);
+              loaded = createSimulationCandles(80, currentTimeframe);
+            }
+          } else {
+            loaded = createSimulationCandles(80, currentTimeframe);
+          }
+
+          updated = updated.map(setup => {
+            if (setup.timeframe !== currentTimeframe || !isActive(setup)) return setup;
+            return loaded
+              .filter(candle => candle.time >= setup.createdAt)
+              .reduce((current, candle) => updateSetupWithCandle(current, candle, currentTimeframe), setup);
+          });
+          updated = mergeSetups(updated, detectSetups(
+            loaded,
+            currentTimeframe,
+            detectionOptions(updated),
+          ));
+          const latestCandle = loaded[loaded.length - 1];
+          updated = updated.map(setup => setup.timeframe === currentTimeframe && isActive(setup)
+            ? updateSetupWithCandle(setup, latestCandle, currentTimeframe)
+            : setup);
+          rememberCandles(currentTimeframe, loaded);
+          setupsRef.current = updated;
+          setSetups(updated);
+        }
+      } finally {
+        setLoadingLive(false);
+        setScanProgress('');
+        if (key && successfulTimeframes.has(timeframeRef.current)) {
+          setLive(true);
+          setLiveStatus('LIVE · REST');
+          setLiveConnection({ key, timeframe: timeframeRef.current });
+          liveLastTime.current = candleCacheRef.current[timeframeRef.current]?.slice(-1)[0]?.time ?? 0;
+        } else {
+          setLive(false);
+          setLiveStatus('SIMULATION');
+          setLiveConnection(null);
+        }
+        if (failures.length) setError(`Some timeframes used simulation fallback: ${failures.join(' · ')}`);
+      }
+    };
+
+    scanPromiseRef.current = scan().finally(() => {
+      scanPromiseRef.current = null;
+    });
+    return scanPromiseRef.current;
+  }, [activeLiveKey, enabledMethods, minConfluence, newsClearConfirmed, rememberCandles]);
 
   useEffect(() => {
     if (autoConnectTried.current) return;
     autoConnectTried.current = true;
-    const key = normalizedEnvApiKey || loadStoredApiKey('');
-    if (key) void connectLive(key, timeframe);
-  }, [connectLive, normalizedEnvApiKey, timeframe]);
+    const key = normalizedEnvApiKey || apiKey.trim() || loadStoredApiKey('');
+    void scanAllTimeframes(key);
+  }, [apiKey, normalizedEnvApiKey, scanAllTimeframes]);
 
   useEffect(() => {
     if (!live || !liveConnection) return undefined;
@@ -445,7 +525,9 @@ export default function EntryBot() {
       let updated: Setup[] = setupsRef.current;
       let nextCandle: Candle;
       if (candleTime > previous.time) {
-        updated = updated.map(setup => updateSetupWithCandle(setup, previous, liveConnection.timeframe));
+        updated = updated.map(setup => setup.timeframe === liveConnection.timeframe
+          ? updateSetupWithCandle(setup, previous, liveConnection.timeframe)
+          : setup);
         updated = mergeSetups(updated, detectSetups(previousCandles, liveConnection.timeframe, detectionOptionsRef.current(updated)));
         nextCandle = { time: candleTime, open: price, high: price, low: price, close: price };
       } else {
@@ -457,16 +539,18 @@ export default function EntryBot() {
           close: price,
         };
       }
+      updated = updated.map(setup => setup.timeframe === liveConnection.timeframe
+        ? updateSetupWithCandle(setup, nextCandle, liveConnection.timeframe)
+        : setup);
 
       const nextCandles = candleTime > previous.time
         ? [...previousCandles.slice(-199), nextCandle]
         : [...previousCandles.slice(0, -1), nextCandle];
       candlesRef.current = nextCandles;
       setCandles(nextCandles);
-      if (updated !== setupsRef.current) {
-        setupsRef.current = updated;
-        setSetups(updated);
-      }
+      rememberCandles(liveConnection.timeframe, nextCandles);
+      setupsRef.current = updated;
+      setSetups(updated);
     };
 
     socket.onerror = () => {
@@ -488,7 +572,7 @@ export default function EntryBot() {
       if (socketRef.current === socket) socketRef.current = null;
       socket.close();
     };
-  }, [live, liveConnection]);
+  }, [live, liveConnection, rememberCandles]);
 
   useEffect(() => {
     if (!playing || live) return undefined;
@@ -497,10 +581,14 @@ export default function EntryBot() {
   }, [advanceOne, live, playing, speed]);
 
   const activeSetups = useMemo(
-    () => setups.filter(setup => isActive(setup) && enabledMethods.includes(setup.method)),
+    () => setups
+      .filter(setup => isActive(setup) && enabledMethods.includes(setup.method))
+      .sort((a, b) => b.createdAt - a.createdAt),
     [enabledMethods, setups],
   );
-  const lastPrice = candles[candles.length - 1]?.close ?? 0;
+  const selectedSetup = activeSetups.find(setup => setup.id === selectedSetupId)
+    ?? activeSetups.find(setup => setup.timeframe === timeframe)
+    ?? null;
 
   const stats = useMemo(() => {
     const wins = setups.filter(setup => setup.status === 'TP2 HIT' || setup.status === 'TP3 HIT').length;
@@ -536,22 +624,35 @@ export default function EntryBot() {
     simulationIndex.current = 80;
     candlesRef.current = next;
     setCandles(next);
+    rememberCandles(timeframe, next);
   };
 
-  const chooseTimeframe = (nextTimeframe: BotTimeframe) => {
+  const chooseTimeframe = (nextTimeframe: BotTimeframe, preferredSetupId?: string) => {
     setTimeframe(nextTimeframe);
+    setSelectedSetupId(preferredSetupId
+      ?? activeSetups.find(setup => setup.id === selectedSetupId && setup.timeframe === nextTimeframe)?.id
+      ?? activeSetups.find(setup => setup.timeframe === nextTimeframe)?.id
+      ?? null);
     setPlaying(false);
-    liveLastTime.current = 0;
-    if (live && activeLiveKey) {
-      void connectLive(activeLiveKey, nextTimeframe);
+    let nextCandles = candleCacheRef.current[nextTimeframe];
+    if (!nextCandles) {
+      nextCandles = createSimulationCandles(80, nextTimeframe);
+      rememberCandles(nextTimeframe, nextCandles);
+      candlesRef.current = nextCandles;
+      setCandles(nextCandles);
+      simulationIndex.current = 80;
+    } else {
+      candlesRef.current = nextCandles;
+      setCandles(nextCandles);
+    }
+    liveLastTime.current = nextCandles[nextCandles.length - 1]?.time ?? 0;
+    if (live && liveConnection && activeLiveKey) {
+      setLiveStatus('LIVE · REST');
+      setLiveConnection({ key: activeLiveKey, timeframe: nextTimeframe });
     } else {
       setLive(false);
       setLiveStatus('SIMULATION');
       setLiveConnection(null);
-      const next = createSimulationCandles(80, nextTimeframe);
-      simulationIndex.current = 80;
-      candlesRef.current = next;
-      setCandles(next);
     }
   };
 
@@ -601,6 +702,7 @@ export default function EntryBot() {
                 ))}
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
+                <button onClick={() => void scanAllTimeframes()} disabled={loadingLive} className="inline-flex items-center gap-1.5 rounded-lg border border-mint/30 bg-mint/10 px-2.5 py-1.5 text-xs font-semibold text-mint hover:bg-mint/15 disabled:opacity-40">{loadingLive ? scanProgress || 'Scanning…' : 'Scan All TFs'}</button>
                 <button onClick={() => setPlaying(true)} disabled={playing || live} className="inline-flex items-center gap-1.5 rounded-lg border border-navyLine bg-navyBg px-2.5 py-1.5 text-xs text-slate-200 hover:border-mint/50 disabled:opacity-40"><Play className="h-3.5 w-3.5" /> Play</button>
                 <button onClick={() => setPlaying(false)} disabled={!playing} className="inline-flex items-center gap-1.5 rounded-lg border border-navyLine bg-navyBg px-2.5 py-1.5 text-xs text-slate-200 hover:border-mint/50 disabled:opacity-40"><Pause className="h-3.5 w-3.5" /> Pause</button>
                 <button onClick={advanceOne} disabled={live} className="inline-flex items-center gap-1.5 rounded-lg border border-navyLine bg-navyBg px-2.5 py-1.5 text-xs text-slate-200 hover:border-mint/50 disabled:opacity-40"><SkipForward className="h-3.5 w-3.5" /> Next</button>
@@ -615,7 +717,7 @@ export default function EntryBot() {
                 )}
               </div>
             </div>
-            <CandleChart candles={candles} setups={activeSetups} />
+            <CandleChart candles={candles} setup={selectedSetup} />
             <div className="mt-3 flex min-w-0 flex-col gap-2">
               <div className="flex flex-wrap gap-1.5" aria-label="Toggle chart setup methods">
                 {BOT_METHODS.map(method => (
@@ -649,9 +751,9 @@ export default function EntryBot() {
                   <div className="flex min-w-0 flex-1 items-center gap-2">
                     <label htmlFor="entry-bot-api-key" className="shrink-0 text-[11px] text-slate-500">Twelve Data key</label>
                     <input id="entry-bot-api-key" type="password" autoComplete="off" value={apiKey} onChange={event => setApiKey(event.target.value)} placeholder="Optional" className="min-w-0 flex-1 rounded-lg border border-navyLine bg-navyBg px-2.5 py-1.5 text-xs text-white placeholder:text-slate-600" />
-                    <button onClick={() => void connectLive(activeLiveKey)} disabled={loadingLive || !activeLiveKey} className="shrink-0 rounded-lg border border-navyLine bg-navyBg px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-mint/50 disabled:opacity-40">{loadingLive ? 'Loading…' : 'Connect Live'}</button>
+                    <button onClick={() => void scanAllTimeframes(activeLiveKey)} disabled={loadingLive || !activeLiveKey} className="shrink-0 rounded-lg border border-navyLine bg-navyBg px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-mint/50 disabled:opacity-40">{loadingLive ? 'Scanning…' : 'Connect Live'}</button>
                     {normalizedEnvApiKey && manualOverride && (
-                      <button onClick={() => { setManualOverride(false); void connectLive(normalizedEnvApiKey); }} disabled={loadingLive} className="shrink-0 text-[11px] text-slate-400 underline underline-offset-2 hover:text-white">Use env key</button>
+                      <button onClick={() => { setManualOverride(false); void scanAllTimeframes(normalizedEnvApiKey); }} disabled={loadingLive} className="shrink-0 text-[11px] text-slate-400 underline underline-offset-2 hover:text-white">Use env key</button>
                     )}
                   </div>
                 )}
@@ -694,12 +796,22 @@ export default function EntryBot() {
               <div className="rounded-xl border border-dashed border-navyLine px-3 py-6 text-center text-xs text-slate-500">No active setups yet. Let the simulation run or connect live candles.</div>
             ) : (
               <div className="space-y-3">
-                {activeSetups.slice().reverse().slice(0, 5).map(setup => {
+                {activeSetups.slice(0, 5).map(setup => {
                   const risk = Math.abs(setup.entry - setup.initialSl) || 1;
-                  const progressR = setup.direction === 'BUY' ? (lastPrice - setup.entry) / risk : (setup.entry - lastPrice) / risk;
+                  const setupCandles = candleCache[setup.timeframe] ?? [];
+                  const setupPrice = setupCandles[setupCandles.length - 1]?.close ?? setup.entry;
+                  const progressR = setup.direction === 'BUY' ? (setupPrice - setup.entry) / risk : (setup.entry - setupPrice) / risk;
                   const score = Object.values(setup.confluence).filter(Boolean).length;
                   return (
-                    <article key={setup.id} className="min-w-0 rounded-xl border border-navyLine bg-navyBg p-3">
+                    <button
+                      type="button"
+                      key={setup.id}
+                      onClick={() => {
+                        if (timeframe !== setup.timeframe) chooseTimeframe(setup.timeframe, setup.id);
+                        else setSelectedSetupId(setup.id);
+                      }}
+                      className={`block w-full min-w-0 rounded-xl border bg-navyBg p-3 text-left transition ${selectedSetup?.id === setup.id ? 'border-mint/50' : 'border-navyLine hover:border-mint/30'}`}
+                    >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex min-w-0 items-center gap-2">
                           {setup.direction === 'BUY' ? <ArrowUpRight className="h-4 w-4 shrink-0 text-profit" /> : <ArrowDownRight className="h-4 w-4 shrink-0 text-loss" />}
@@ -722,7 +834,7 @@ export default function EntryBot() {
                           })}
                         </div>
                       </div>
-                    </article>
+                    </button>
                   );
                 })}
               </div>
@@ -751,24 +863,32 @@ export default function EntryBot() {
           </div>
         </div>
         <div className="hidden min-w-0 overflow-x-auto sm:block">
-          <table className="w-full min-w-[1120px] table-fixed text-left text-[11px]">
+          <table className="w-full min-w-[980px] table-fixed text-left text-[10px]">
+            <colgroup>
+              <col style={{ width: '11%' }} /><col style={{ width: '6%' }} />
+              <col style={{ width: '8%' }} /><col style={{ width: '8%' }} />
+              <col style={{ width: '8%' }} /><col style={{ width: '8%' }} />
+              <col style={{ width: '8%' }} /><col style={{ width: '8%' }} />
+              <col style={{ width: '6%' }} /><col style={{ width: '12%' }} />
+              <col style={{ width: '17%' }} />
+            </colgroup>
             <thead className="border-b border-navyLine text-slate-500">
-              <tr>{historyColumns.map(column => <th key={column} className="px-2 py-2 font-medium">{column === 'Score' ? 'Score (x/5)' : column}</th>)}</tr>
+              <tr>{historyColumns.map(column => <th key={column} className="whitespace-nowrap px-1 py-1.5 font-medium">{column === 'Score' ? 'Score (x/5)' : column}</th>)}</tr>
             </thead>
             <tbody className="divide-y divide-navyLine/70">
               {filteredHistory.length ? filteredHistory.slice(0, 30).map(setup => (
                 <tr key={setup.id} className="text-slate-300">
-                  <td className="truncate px-2 py-2">{setup.method}</td>
-                  <td className={`truncate px-2 py-2 ${setup.direction === 'BUY' ? 'text-profit' : 'text-loss'}`}>{setup.direction}</td>
-                  <td className="truncate px-2 py-2 tabular-nums">{localPrice(setup.entry)}</td>
-                  <td className="truncate px-2 py-2 tabular-nums">{localPrice(setup.sl)}</td>
-                  <td className="truncate px-2 py-2 tabular-nums">{localPrice(setup.tp1)}</td>
-                  <td className="truncate px-2 py-2 tabular-nums">{localPrice(setup.tp2)}</td>
-                  <td className="truncate px-2 py-2 tabular-nums">{localPrice(setup.tp3)}</td>
-                  <td className="truncate px-2 py-2 tabular-nums">{localPrice(Math.abs(setup.entry - (setup.initialSl ?? setup.sl)))}</td>
-                  <td className="truncate px-2 py-2">{Object.values(setup.confluence).filter(Boolean).length}/5</td>
-                  <td className="truncate px-2 py-2"><span className={`rounded-full border px-1.5 py-0.5 text-[9px] font-semibold ${statusStyle(setup.status)}`}>{setup.status}</span></td>
-                  <td className="truncate px-2 py-2 tabular-nums text-slate-500">{new Date(setup.createdAt).toLocaleString('en-MY', { timeZone: 'Asia/Kuala_Lumpur', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</td>
+                  <td className="truncate px-1 py-1.5">{setup.method} · {setup.timeframe}</td>
+                  <td className={`truncate px-1 py-1.5 ${setup.direction === 'BUY' ? 'text-profit' : 'text-loss'}`}>{setup.direction}</td>
+                  <td className="truncate px-1 py-1.5 tabular-nums">{localPrice(setup.entry)}</td>
+                  <td className="truncate px-1 py-1.5 tabular-nums">{localPrice(setup.sl)}</td>
+                  <td className="truncate px-1 py-1.5 tabular-nums">{localPrice(setup.tp1)}</td>
+                  <td className="truncate px-1 py-1.5 tabular-nums">{localPrice(setup.tp2)}</td>
+                  <td className="truncate px-1 py-1.5 tabular-nums">{localPrice(setup.tp3)}</td>
+                  <td className="truncate px-1 py-1.5 tabular-nums">{localPrice(Math.abs(setup.entry - (setup.initialSl ?? setup.sl)))}</td>
+                  <td className="truncate px-1 py-1.5">{Object.values(setup.confluence).filter(Boolean).length}/5</td>
+                  <td className="truncate px-1 py-1.5"><span className={`rounded-full border px-1 py-0.5 text-[9px] font-semibold ${statusStyle(setup.status)}`}>{setup.status}</span></td>
+                  <td className="truncate px-1 py-1.5 tabular-nums text-slate-500">{new Date(setup.createdAt).toLocaleString('en-MY', { timeZone: 'Asia/Kuala_Lumpur', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</td>
                 </tr>
               )) : (
                 <tr><td colSpan={historyColumns.length} className="px-2 py-8 text-center text-xs text-slate-500">No signals match these filters.</td></tr>
@@ -780,7 +900,7 @@ export default function EntryBot() {
           {filteredHistory.length ? filteredHistory.slice(0, 30).map(setup => (
             <article key={setup.id} className="rounded-xl border border-navyLine bg-navyBg p-3">
               <div className="mb-2 flex items-center justify-between gap-2">
-                <span className="truncate text-xs font-semibold text-white">{setup.method} · <span className={setup.direction === 'BUY' ? 'text-profit' : 'text-loss'}>{setup.direction}</span></span>
+                <span className="truncate text-xs font-semibold text-white">{setup.method} · {setup.timeframe} · <span className={setup.direction === 'BUY' ? 'text-profit' : 'text-loss'}>{setup.direction}</span></span>
                 <span className={`rounded-full border px-2 py-0.5 text-[9px] ${statusStyle(setup.status)}`}>{setup.status}</span>
               </div>
               <div className="grid grid-cols-3 gap-x-2 gap-y-2 text-[10px]">
