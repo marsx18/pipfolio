@@ -54,6 +54,45 @@ export interface ConfluenceChecklist {
   newsClear: boolean;
 }
 
+export interface SetupAnnotationPoint {
+  time: number;
+  price: number;
+  tag: string;
+}
+
+export type SetupAnnotation =
+  | {
+    kind: 'box';
+    label: 'FVG' | 'IFVG';
+    startTime: number;
+    endTime: number;
+    top: number;
+    bottom: number;
+    side: BotDirection;
+  }
+  | {
+    kind: 'level';
+    label: 'MSNR' | 'SBR' | 'RBS';
+    startTime: number;
+    price: number;
+    side: BotDirection;
+  }
+  | {
+    kind: 'break';
+    label: 'BOS' | 'CHoCH';
+    startTime: number;
+    endTime: number;
+    price: number;
+    side: BotDirection;
+  }
+  | {
+    kind: 'qm';
+    label: 'QM';
+    points: SetupAnnotationPoint[];
+    necklinePrice: number;
+    side: BotDirection;
+  };
+
 export interface Setup {
   id: string;
   direction: BotDirection;
@@ -69,6 +108,7 @@ export interface Setup {
   status: SetupStatus;
   createdAt: number;
   zone?: { low: number; high: number };
+  annotation?: SetupAnnotation;
   resultR?: number;
   feedMode?: SetupFeedMode;
 }
@@ -125,6 +165,7 @@ function makeSetup(
   entry: number,
   sl: number,
   zone?: { low: number; high: number },
+  annotation?: SetupAnnotation,
 ): Setup | null {
   const last = candles[candles.length - 1];
   if (!last || !Number.isFinite(entry) || !Number.isFinite(sl)) return null;
@@ -178,6 +219,7 @@ function makeSetup(
     status: 'PENDING',
     createdAt: last.time,
     zone: zone && { low: roundPrice(zone.low), high: roundPrice(zone.high) },
+    annotation,
   };
 }
 
@@ -191,11 +233,29 @@ function detectFvg(candles: Candle[], timeframe: BotTimeframe): Setup | null {
   const buffer = Math.max(0.12, averageTrueRange(candles) * 0.18);
   if (first.high < third.low) {
     const zone = { low: first.high, high: third.low };
-    return makeSetup(candles, timeframe, 'FVG', 'BUY', (zone.low + zone.high) / 2, zone.low - buffer, zone);
+    const annotation: SetupAnnotation = {
+      kind: 'box',
+      label: 'FVG',
+      startTime: first.time,
+      endTime: third.time,
+      top: zone.high,
+      bottom: zone.low,
+      side: 'BUY',
+    };
+    return makeSetup(candles, timeframe, 'FVG', 'BUY', (zone.low + zone.high) / 2, zone.low - buffer, zone, annotation);
   }
   if (first.low > third.high) {
     const zone = { low: third.high, high: first.low };
-    return makeSetup(candles, timeframe, 'FVG', 'SELL', (zone.low + zone.high) / 2, zone.high + buffer, zone);
+    const annotation: SetupAnnotation = {
+      kind: 'box',
+      label: 'FVG',
+      startTime: first.time,
+      endTime: third.time,
+      top: zone.high,
+      bottom: zone.low,
+      side: 'SELL',
+    };
+    return makeSetup(candles, timeframe, 'FVG', 'SELL', (zone.low + zone.high) / 2, zone.high + buffer, zone, annotation);
   }
   return null;
 }
@@ -213,11 +273,29 @@ function detectIfvg(candles: Candle[], timeframe: BotTimeframe): Setup | null {
     const third = candles[index + 2];
     if (first.high < third.low && previous.close >= first.high && last.close < first.high) {
       const zone = { low: first.high, high: third.low };
-      return makeSetup(candles, timeframe, 'IFVG', 'SELL', zone.low, zone.high + buffer, zone);
+      const annotation: SetupAnnotation = {
+        kind: 'box',
+        label: 'IFVG',
+        startTime: first.time,
+        endTime: last.time,
+        top: zone.high,
+        bottom: zone.low,
+        side: 'SELL',
+      };
+      return makeSetup(candles, timeframe, 'IFVG', 'SELL', zone.low, zone.high + buffer, zone, annotation);
     }
     if (first.low > third.high && previous.close <= first.low && last.close > first.low) {
       const zone = { low: third.high, high: first.low };
-      return makeSetup(candles, timeframe, 'IFVG', 'BUY', zone.high, zone.low - buffer, zone);
+      const annotation: SetupAnnotation = {
+        kind: 'box',
+        label: 'IFVG',
+        startTime: first.time,
+        endTime: last.time,
+        top: zone.high,
+        bottom: zone.low,
+        side: 'BUY',
+      };
+      return makeSetup(candles, timeframe, 'IFVG', 'BUY', zone.high, zone.low - buffer, zone, annotation);
     }
   }
   return null;
@@ -232,20 +310,29 @@ function detectMsnr(candles: Candle[], timeframe: BotTimeframe): Setup | null {
   const currentBull = last.close >= last.open;
 
   if (previousBull && !currentBull) {
-    return makeSetup(candles, timeframe, 'MSNR', 'SELL', previous.close, Math.max(previous.high, last.high) + buffer, { low: previous.close - buffer * 0.25, high: previous.close + buffer * 0.25 });
+    const zone = { low: previous.close - buffer * 0.25, high: previous.close + buffer * 0.25 };
+    return makeSetup(candles, timeframe, 'MSNR', 'SELL', previous.close, Math.max(previous.high, last.high) + buffer, zone, {
+      kind: 'level', label: 'MSNR', startTime: previous.time, price: previous.close, side: 'SELL',
+    });
   }
   if (!previousBull && currentBull) {
-    return makeSetup(candles, timeframe, 'MSNR', 'BUY', previous.close, Math.min(previous.low, last.low) - buffer, { low: previous.close - buffer * 0.25, high: previous.close + buffer * 0.25 });
+    const zone = { low: previous.close - buffer * 0.25, high: previous.close + buffer * 0.25 };
+    return makeSetup(candles, timeframe, 'MSNR', 'BUY', previous.close, Math.min(previous.low, last.low) - buffer, zone, {
+      kind: 'level', label: 'MSNR', startTime: previous.time, price: previous.close, side: 'BUY',
+    });
   }
   if (previousBull === currentBull && Math.abs(last.open - previous.close) <= buffer) {
+    const direction = currentBull ? 'BUY' : 'SELL';
+    const zone = { low: previous.close - buffer * 0.25, high: previous.close + buffer * 0.25 };
     return makeSetup(
       candles,
       timeframe,
       'MSNR',
-      currentBull ? 'BUY' : 'SELL',
+      direction,
       previous.close,
       currentBull ? Math.min(previous.low, last.low) - buffer : Math.max(previous.high, last.high) + buffer,
-      { low: previous.close - buffer * 0.25, high: previous.close + buffer * 0.25 },
+      zone,
+      { kind: 'level', label: 'MSNR', startTime: previous.time, price: previous.close, side: direction },
     );
   }
   return null;
@@ -262,10 +349,14 @@ function detectSbrRbs(candles: Candle[], timeframe: BotTimeframe): Setup | null 
   const buffer = Math.max(0.12, averageTrueRange(candles) * 0.18);
 
   if (breakout.close > resistance && last.low <= resistance + tolerance && last.close > resistance) {
-    return makeSetup(candles, timeframe, 'SBR/RBS', 'BUY', resistance, Math.min(last.low, resistance) - buffer, { low: resistance - tolerance, high: resistance + tolerance });
+    return makeSetup(candles, timeframe, 'SBR/RBS', 'BUY', resistance, Math.min(last.low, resistance) - buffer, { low: resistance - tolerance, high: resistance + tolerance }, {
+      kind: 'level', label: 'RBS', startTime: breakout.time, price: resistance, side: 'BUY',
+    });
   }
   if (breakout.close < support && last.high >= support - tolerance && last.close < support) {
-    return makeSetup(candles, timeframe, 'SBR/RBS', 'SELL', support, Math.max(last.high, support) + buffer, { low: support - tolerance, high: support + tolerance });
+    return makeSetup(candles, timeframe, 'SBR/RBS', 'SELL', support, Math.max(last.high, support) + buffer, { low: support - tolerance, high: support + tolerance }, {
+      kind: 'level', label: 'SBR', startTime: breakout.time, price: support, side: 'SELL',
+    });
   }
   return null;
 }
@@ -281,10 +372,28 @@ function detectStructureBreak(candles: Candle[], timeframe: BotTimeframe): Setup
   const tolerance = Math.max(0.15, averageTrueRange(candles) * 0.2);
 
   if (last.close > high && previous.close <= high) {
-    return makeSetup(candles, timeframe, 'BOS/CHoCH', 'BUY', high, Math.min(last.low, high) - buffer, { low: high - tolerance, high: high + tolerance });
+    const priorTrend: BotDirection = swing[swing.length - 1].close >= swing[0].close ? 'BUY' : 'SELL';
+    const annotation: SetupAnnotation = {
+      kind: 'break',
+      label: priorTrend === 'BUY' ? 'BOS' : 'CHoCH',
+      startTime: swing[0].time,
+      endTime: last.time,
+      price: high,
+      side: 'BUY',
+    };
+    return makeSetup(candles, timeframe, 'BOS/CHoCH', 'BUY', high, Math.min(last.low, high) - buffer, { low: high - tolerance, high: high + tolerance }, annotation);
   }
   if (last.close < low && previous.close >= low) {
-    return makeSetup(candles, timeframe, 'BOS/CHoCH', 'SELL', low, Math.max(last.high, low) + buffer, { low: low - tolerance, high: low + tolerance });
+    const priorTrend: BotDirection = swing[swing.length - 1].close >= swing[0].close ? 'BUY' : 'SELL';
+    const annotation: SetupAnnotation = {
+      kind: 'break',
+      label: priorTrend === 'SELL' ? 'BOS' : 'CHoCH',
+      startTime: swing[0].time,
+      endTime: last.time,
+      price: low,
+      side: 'SELL',
+    };
+    return makeSetup(candles, timeframe, 'BOS/CHoCH', 'SELL', low, Math.max(last.high, low) + buffer, { low: low - tolerance, high: low + tolerance }, annotation);
   }
   return null;
 }
@@ -308,7 +417,20 @@ function detectQuasimodo(candles: Candle[], timeframe: BotTimeframe): Setup | nu
     bullishHeadSweep && candles[candles.length - 3].close <= necklineHigh && bos.close > necklineHigh &&
     retest.low <= necklineHigh + tolerance && retest.close > necklineHigh
   ) {
-    return makeSetup(candles, timeframe, 'QM', 'BUY', necklineHigh, Math.min(head.low, retest.low) - buffer, { low: necklineHigh - tolerance, high: necklineHigh + tolerance });
+    return makeSetup(candles, timeframe, 'QM', 'BUY', necklineHigh, Math.min(head.low, retest.low) - buffer, { low: necklineHigh - tolerance, high: necklineHigh + tolerance }, {
+      kind: 'qm',
+      label: 'QM',
+      points: [
+        { time: left.time, price: left.low, tag: 'L' },
+        { time: leftInner.time, price: leftInner.low, tag: 'HL' },
+        { time: head.time, price: head.low, tag: 'QM' },
+        { time: rightInner.time, price: rightInner.low, tag: 'HL' },
+        { time: bos.time, price: necklineHigh, tag: 'BOS' },
+        { time: retest.time, price: necklineHigh, tag: 'Retest' },
+      ],
+      necklinePrice: necklineHigh,
+      side: 'BUY',
+    });
   }
 
   const bearishHeadSweep = left.high > leftInner.high && head.high > left.high + tolerance && rightInner.high < head.high;
@@ -316,7 +438,20 @@ function detectQuasimodo(candles: Candle[], timeframe: BotTimeframe): Setup | nu
     bearishHeadSweep && candles[candles.length - 3].close >= necklineLow && bos.close < necklineLow &&
     retest.high >= necklineLow - tolerance && retest.close < necklineLow
   ) {
-    return makeSetup(candles, timeframe, 'QM', 'SELL', necklineLow, Math.max(head.high, retest.high) + buffer, { low: necklineLow - tolerance, high: necklineLow + tolerance });
+    return makeSetup(candles, timeframe, 'QM', 'SELL', necklineLow, Math.max(head.high, retest.high) + buffer, { low: necklineLow - tolerance, high: necklineLow + tolerance }, {
+      kind: 'qm',
+      label: 'QM',
+      points: [
+        { time: left.time, price: left.high, tag: 'H' },
+        { time: leftInner.time, price: leftInner.high, tag: 'LH' },
+        { time: head.time, price: head.high, tag: 'QM' },
+        { time: rightInner.time, price: rightInner.high, tag: 'LH' },
+        { time: bos.time, price: necklineLow, tag: 'BOS' },
+        { time: retest.time, price: necklineLow, tag: 'Retest' },
+      ],
+      necklinePrice: necklineLow,
+      side: 'SELL',
+    });
   }
   return null;
 }
