@@ -31,6 +31,7 @@ type ScanInterval = 'manual' | '15m' | '30m';
 interface BotSettings {
   enabled: boolean;
   interval: ScanInterval;
+  focusMode: 'focus' | 'all';
   scanBaselineMs: number;
   lastScannedAt: number | null;
   nextScanAt: number | null;
@@ -41,7 +42,6 @@ interface BotSettings {
   newsClearConfirmed: boolean;
   withHtfBiasOnly: boolean;
   includeHigherTimeframeEntries: boolean;
-  bestSetupOnly: boolean;
 }
 
 function scanIntervalMilliseconds(interval: ScanInterval): number | null {
@@ -115,6 +115,7 @@ function loadBotSettings(): BotSettings {
   const defaults: BotSettings = {
     enabled: false,
     interval: '15m',
+    focusMode: 'focus',
     scanBaselineMs: Date.now(),
     lastScannedAt: null,
     nextScanAt: null,
@@ -125,7 +126,6 @@ function loadBotSettings(): BotSettings {
     newsClearConfirmed: false,
     withHtfBiasOnly: true,
     includeHigherTimeframeEntries: false,
-    bestSetupOnly: true,
   };
   try {
     const raw = window.localStorage.getItem(BOT_SETTINGS_STORAGE_KEY);
@@ -137,6 +137,7 @@ function loadBotSettings(): BotSettings {
     const synced: SyncedBotSettings = normalizeSyncedBotSettings({
       botEnabled: value.enabled,
       interval: value.interval,
+      focusMode: value.focusMode,
       scanBaselineMs: value.scanBaselineMs,
       lastScannedMs: value.lastScannedAt,
       creditsUsed: value.creditsToday,
@@ -146,12 +147,12 @@ function loadBotSettings(): BotSettings {
       newsClearConfirmed: value.newsClearConfirmed,
       withHtfBiasOnly: value.withHtfBiasOnly,
       includeHigherTimeframeEntries: value.includeHigherTimeframeEntries,
-      bestSetupOnly: value.bestSetupOnly,
     }, toSyncedBotSettings(defaults, defaults));
     return {
       ...defaults,
       enabled: synced.botEnabled,
       interval: synced.interval,
+      focusMode: synced.focusMode,
       scanBaselineMs: synced.scanBaselineMs,
       lastScannedAt: synced.lastScannedMs,
       creditsDate: today,
@@ -161,7 +162,6 @@ function loadBotSettings(): BotSettings {
       newsClearConfirmed: synced.newsClearConfirmed,
       withHtfBiasOnly: synced.withHtfBiasOnly,
       includeHigherTimeframeEntries: synced.includeHigherTimeframeEntries,
-      bestSetupOnly: synced.bestSetupOnly,
     };
   } catch {
     return defaults;
@@ -242,6 +242,34 @@ function getMarketBias(candles: Candle[] | undefined): MarketBias {
   if (last > fastEma && fastEma > slowEma && last > previous) return 'Bullish';
   if (last < fastEma && fastEma < slowEma && last < previous) return 'Bearish';
   return 'Ranging';
+}
+
+function setupConfluenceScore(setup: Setup): number {
+  return Object.values(setup.confluence).filter(Boolean).length;
+}
+
+function isFocusLock(setup: Setup): boolean {
+  return setup.status === 'PENDING' || setup.status === 'ONGOING';
+}
+
+function isAPlusAligned(setup: Setup, h4Bias: MarketBias, h1Bias: MarketBias): boolean {
+  const expected = setup.direction === 'BUY' ? 'Bullish' : 'Bearish';
+  return h4Bias === expected && h1Bias === expected && setupConfluenceScore(setup) >= 4;
+}
+
+function compareFocusSetups(
+  a: Setup,
+  b: Setup,
+  h4Bias: MarketBias,
+  h1Bias: MarketBias,
+): number {
+  const alignedRank = (setup: Setup) => Number(isAPlusAligned(setup, h4Bias, h1Bias));
+  const timeframeRank: Record<BotTimeframe, number> = { M15: 3, M5: 2, H1: 1, H4: 0 };
+  return alignedRank(b) - alignedRank(a) ||
+    setupConfluenceScore(b) - setupConfluenceScore(a) ||
+    Math.abs(a.entry - a.initialSl) - Math.abs(b.entry - b.initialSl) ||
+    timeframeRank[b.timeframe] - timeframeRank[a.timeframe] ||
+    b.createdAt - a.createdAt;
 }
 
 function getMytSession(timestamp: number): 'Asia' | 'London' | 'New York' {
@@ -490,9 +518,11 @@ export default function EntryBot() {
   const [selectedSetupId, setSelectedSetupId] = useState<string | null>(null);
   const [enabledMethods, setEnabledMethods] = useState<BotMethod[]>(() => botSettings.enabledMethods);
   const [includeHigherTimeframeEntries, setIncludeHigherTimeframeEntries] = useState(() => botSettings.includeHigherTimeframeEntries);
-  const [bestSetupOnly, setBestSetupOnly] = useState(() => botSettings.bestSetupOnly);
   const [minConfluence, setMinConfluence] = useState<3 | 4 | 5>(() => botSettings.minConfluence);
   const [newsClearConfirmed, setNewsClearConfirmed] = useState(() => botSettings.newsClearConfirmed);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [simulationToolsOpen, setSimulationToolsOpen] = useState(false);
+  const [liveDataOpen, setLiveDataOpen] = useState(false);
   const [syncReady, setSyncReady] = useState(false);
   const [syncWarning, setSyncWarning] = useState(false);
   const [syncRefreshing, setSyncRefreshing] = useState(false);
@@ -559,7 +589,7 @@ export default function EntryBot() {
         current.newsClearConfirmed === settings.newsClearConfirmed &&
         current.withHtfBiasOnly === settings.withHtfBiasOnly &&
         current.includeHigherTimeframeEntries === settings.includeHigherTimeframeEntries &&
-        current.bestSetupOnly === settings.bestSetupOnly
+        current.focusMode === settings.focusMode
       ) return current;
       return {
         ...current,
@@ -575,7 +605,7 @@ export default function EntryBot() {
         newsClearConfirmed: settings.newsClearConfirmed,
         withHtfBiasOnly: settings.withHtfBiasOnly,
         includeHigherTimeframeEntries: settings.includeHigherTimeframeEntries,
-        bestSetupOnly: settings.bestSetupOnly,
+        focusMode: settings.focusMode,
       };
     });
     scanBaselineRef.current = settings.scanBaselineMs;
@@ -584,7 +614,6 @@ export default function EntryBot() {
     setNewsClearConfirmed(settings.newsClearConfirmed);
     setWithHtfBiasOnly(settings.withHtfBiasOnly);
     setIncludeHigherTimeframeEntries(settings.includeHigherTimeframeEntries);
-    setBestSetupOnly(settings.bestSetupOnly);
   }, []);
 
   const refreshSyncSnapshot = useCallback(async () => {
@@ -722,7 +751,7 @@ export default function EntryBot() {
         current.newsClearConfirmed === newsClearConfirmed &&
         current.withHtfBiasOnly === withHtfBiasOnly &&
         current.includeHigherTimeframeEntries === includeHigherTimeframeEntries &&
-        current.bestSetupOnly === bestSetupOnly
+        current.focusMode === botSettings.focusMode
       ) return current;
       return {
         ...current,
@@ -731,10 +760,9 @@ export default function EntryBot() {
         newsClearConfirmed,
         withHtfBiasOnly,
         includeHigherTimeframeEntries,
-        bestSetupOnly,
       };
     });
-  }, [bestSetupOnly, enabledMethods, includeHigherTimeframeEntries, minConfluence, newsClearConfirmed, withHtfBiasOnly]);
+  }, [botSettings.focusMode, enabledMethods, includeHigherTimeframeEntries, minConfluence, newsClearConfirmed, withHtfBiasOnly]);
 
   useEffect(() => {
     try {
@@ -776,7 +804,7 @@ export default function EntryBot() {
       newsClearConfirmed,
       withHtfBiasOnly,
       includeHigherTimeframeEntries,
-      bestSetupOnly,
+      focusMode: botSettings.focusMode,
     });
     const settingsHash = JSON.stringify(synced);
     if (settingsHash === syncedSettingsHashRef.current) return undefined;
@@ -793,7 +821,7 @@ export default function EntryBot() {
       });
     }, 450);
     return () => window.clearTimeout(timer);
-  }, [bestSetupOnly, botSettings, enabledMethods, includeHigherTimeframeEntries, minConfluence, newsClearConfirmed, syncReady, withHtfBiasOnly]);
+  }, [botSettings, enabledMethods, includeHigherTimeframeEntries, minConfluence, newsClearConfirmed, syncReady, withHtfBiasOnly]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setClockNow(Date.now()), 1000);
@@ -819,6 +847,7 @@ export default function EntryBot() {
   const entryTimeframes = includeHigherTimeframeEntries ? BOT_TIMEFRAMES : DEFAULT_ENTRY_TIMEFRAMES;
   const detectionOptions = (existingSetups: Setup[]): SetupDetectionOptions => {
     const h4Bias = getMarketBias(candleCacheRef.current.H4);
+    const h1Bias = getMarketBias(candleCacheRef.current.H1);
     const allowedDirections: SetupDetectionOptions['allowedDirections'] = !withHtfBiasOnly
       ? undefined
       : h4Bias === 'Bullish' ? ['BUY'] : h4Bias === 'Bearish' ? ['SELL'] : [];
@@ -832,6 +861,8 @@ export default function EntryBot() {
       existingSetups,
       cooldownBars: 8,
       maxActiveSetups: 2,
+      focusMode: botSettings.focusMode === 'focus',
+      compareSetups: (a, b) => compareFocusSetups(a, b, h4Bias, h1Bias),
     };
   };
   const detectionOptionsRef = useRef(detectionOptions);
@@ -846,16 +877,20 @@ export default function EntryBot() {
     let updated = setupsRef.current.map(setup => setup.timeframe === timeframe && setup.feedMode === 'SIMULATION'
       ? updateSetupWithCandle(setup, next, timeframe)
       : setup);
-    const sameFeedSetups = updated.filter(setup => setup.timeframe === timeframe && setup.feedMode === 'SIMULATION');
-    updated = mergeSetups(updated, detectSetups(expanded, timeframe, detectionOptions(sameFeedSetups))
-      .map(setup => ({ ...setup, feedMode: 'SIMULATION' })));
+    const focusLockReleased = botSettings.focusMode === 'focus' &&
+      setupsRef.current.some(isFocusLock) &&
+      !updated.some(isFocusLock);
+    if (!focusLockReleased) {
+      updated = mergeSetups(updated, detectSetups(expanded, timeframe, detectionOptions(updated))
+        .map(setup => ({ ...setup, feedMode: 'SIMULATION' })));
+    }
     candlesRef.current = expanded;
     setupsRef.current = updated;
     setCandles(expanded);
     rememberCandles(timeframe, expanded);
     localDataRevisionRef.current += 1;
     setSetups(updated);
-  }, [enabledMethods, entryTimeframes, live, minConfluence, newsClearConfirmed, rememberCandles, timeframe, withHtfBiasOnly]);
+  }, [botSettings.focusMode, enabledMethods, entryTimeframes, live, minConfluence, newsClearConfirmed, rememberCandles, timeframe, withHtfBiasOnly]);
 
   const scanAllTimeframes = useCallback((providedKey = activeLiveKey): Promise<boolean> => {
     if (scanPromiseRef.current) return scanPromiseRef.current;
@@ -869,6 +904,10 @@ export default function EntryBot() {
       setLiveStatus('SIMULATION');
       setError('');
       let updated = setupsRef.current;
+      const focusCandidates = new Map<BotTimeframe, Setup>();
+      let focusUnlockedAt: number | null = updated.some(isFocusLock)
+        ? null
+        : Number.NEGATIVE_INFINITY;
       const successfulTimeframes = new Set<BotTimeframe>();
       const failures: string[] = [];
 
@@ -908,6 +947,7 @@ export default function EntryBot() {
             return { ...setup, feedMode };
           });
           for (const candle of freshCandles) {
+            const hadFocusLock = botSettings.focusMode === 'focus' && updated.some(isFocusLock);
             updated = updated.map(setup =>
               setup.timeframe === currentTimeframe &&
               setup.feedMode === feedMode &&
@@ -916,17 +956,63 @@ export default function EntryBot() {
                 ? updateSetupWithCandle(setup, candle, currentTimeframe)
                 : setup,
             );
-            const candleIndex = closedCandles.findIndex(item => item.time === candle.time);
-            updated = mergeSetups(updated, detectSetups(
-              closedCandles.slice(0, candleIndex + 1),
-              currentTimeframe,
-              detectionOptions(updated.filter(setup => setup.timeframe === currentTimeframe && setup.feedMode === feedMode)),
-            ).map(setup => ({ ...setup, feedMode })));
+            const lockReleased = hadFocusLock && !updated.some(isFocusLock);
+            if (lockReleased) focusUnlockedAt = candle.time;
+
+            if (botSettings.focusMode === 'focus') {
+              const provisional = focusCandidates.get(currentTimeframe);
+              let candidateClosedThisCandle = false;
+              if (provisional && candle.time > provisional.createdAt) {
+                const nextCandidate = updateSetupWithCandle(provisional, candle, currentTimeframe);
+                if (isFocusLock(nextCandidate)) {
+                  focusCandidates.set(currentTimeframe, nextCandidate);
+                } else {
+                  focusCandidates.delete(currentTimeframe);
+                  candidateClosedThisCandle = true;
+                }
+              }
+              if (
+                !lockReleased &&
+                focusUnlockedAt !== null &&
+                candle.time > focusUnlockedAt &&
+                !updated.some(isFocusLock) &&
+                !focusCandidates.has(currentTimeframe) &&
+                !candidateClosedThisCandle
+              ) {
+                const candleIndex = closedCandles.findIndex(item => item.time === candle.time);
+                const detected = detectSetups(
+                  closedCandles.slice(0, candleIndex + 1),
+                  currentTimeframe,
+                  detectionOptions(updated),
+                )[0];
+                if (detected) focusCandidates.set(currentTimeframe, { ...detected, feedMode });
+              }
+            } else {
+              const candleIndex = closedCandles.findIndex(item => item.time === candle.time);
+              updated = mergeSetups(updated, detectSetups(
+                closedCandles.slice(0, candleIndex + 1),
+                currentTimeframe,
+                detectionOptions(updated),
+              ).map(setup => ({ ...setup, feedMode })));
+            }
           }
           setFeedModes(current => ({ ...current, [currentTimeframe]: feedMode }));
           setupsRef.current = updated;
           localDataRevisionRef.current += 1;
           setSetups(updated);
+        }
+        if (botSettings.focusMode === 'focus' && !updated.some(isFocusLock)) {
+          const h4Bias = getMarketBias(candleCacheRef.current.H4);
+          const h1Bias = getMarketBias(candleCacheRef.current.H1);
+          const bestCandidate = [...focusCandidates.values()]
+            .filter(isFocusLock)
+            .sort((a, b) => compareFocusSetups(a, b, h4Bias, h1Bias))[0];
+          if (bestCandidate) {
+            updated = mergeSetups(updated, [bestCandidate]);
+            setupsRef.current = updated;
+            localDataRevisionRef.current += 1;
+            setSetups(updated);
+          }
         }
       } finally {
         const completedAt = Date.now();
@@ -966,7 +1052,7 @@ export default function EntryBot() {
       scanPromiseRef.current = null;
     });
     return scanPromiseRef.current;
-  }, [activeLiveKey, enabledMethods, entryTimeframes, minConfluence, newsClearConfirmed, rememberCandles, withHtfBiasOnly]);
+  }, [activeLiveKey, botSettings.focusMode, enabledMethods, entryTimeframes, minConfluence, newsClearConfirmed, rememberCandles, withHtfBiasOnly]);
 
   useEffect(() => {
     if (!syncReady) return;
@@ -1028,12 +1114,16 @@ export default function EntryBot() {
       let updated: Setup[] = setupsRef.current;
       let nextCandle: Candle;
       if (candleTime > previous.time) {
+        const detectionOptions = detectionOptionsRef.current(updated);
+        const hadFocusLock = detectionOptions.focusMode === true && updated.some(isFocusLock);
         updated = updated.map(setup => setup.timeframe === liveConnection.timeframe && setup.feedMode === 'LIVE'
           ? updateSetupWithCandle(setup, previous, liveConnection.timeframe)
           : setup);
-        const sameFeedSetups = updated.filter(setup => setup.timeframe === liveConnection.timeframe && setup.feedMode === 'LIVE');
-        updated = mergeSetups(updated, detectSetups(previousCandles, liveConnection.timeframe, detectionOptionsRef.current(sameFeedSetups))
-          .map(setup => ({ ...setup, feedMode: 'LIVE' })));
+        const lockReleased = hadFocusLock && !updated.some(isFocusLock);
+        if (!lockReleased) {
+          updated = mergeSetups(updated, detectSetups(previousCandles, liveConnection.timeframe, detectionOptionsRef.current(updated))
+            .map(setup => ({ ...setup, feedMode: 'LIVE' })));
+        }
         nextCandle = { time: candleTime, open: price, high: price, low: price, close: price };
       } else {
         nextCandle = {
@@ -1103,24 +1193,22 @@ export default function EntryBot() {
   const getSetupAlignment = (setup: Setup): 'aligned' | 'standard' | 'counter' => {
     const expected = setup.direction === 'BUY' ? 'Bullish' : 'Bearish';
     if (marketBiases.H4 !== 'Ranging' && marketBiases.H4 !== expected) return 'counter';
-    const score = Object.values(setup.confluence).filter(Boolean).length;
-    if (marketBiases.H4 === expected && marketBiases.H1 === expected && score >= 4) return 'aligned';
+    if (isAPlusAligned(setup, marketBiases.H4, marketBiases.H1)) return 'aligned';
     return 'standard';
   };
   const rankedActiveSetups = useMemo(() => activeSetups.slice().sort((a, b) => {
-    const alignmentRank = (setup: Setup) => getSetupAlignment(setup) === 'aligned' ? 1 : 0;
-    const score = (setup: Setup) => Object.values(setup.confluence).filter(Boolean).length;
-    const risk = (setup: Setup) => Math.abs(setup.entry - setup.initialSl);
-    const timeframeRank: Record<BotTimeframe, number> = { M15: 3, M5: 2, H1: 1, H4: 0 };
-    return alignmentRank(b) - alignmentRank(a) ||
-      score(b) - score(a) ||
-      risk(a) - risk(b) ||
-      timeframeRank[b.timeframe] - timeframeRank[a.timeframe] ||
-      b.createdAt - a.createdAt;
+    return compareFocusSetups(a, b, marketBiases.H4, marketBiases.H1);
   }), [activeSetups, marketBiases]);
-  const visibleActiveSetups = bestSetupOnly ? rankedActiveSetups.slice(0, 1) : rankedActiveSetups;
-  const selectedSetup = bestSetupOnly
-    ? rankedActiveSetups[0] ?? null
+  const focusLockedSetup = useMemo(() => setups
+    .filter(isFocusLock)
+    .filter(setup => setup.feedMode === feedModes[setup.timeframe])
+    .sort((a, b) => compareFocusSetups(a, b, marketBiases.H4, marketBiases.H1))[0] ?? null,
+  [feedModes, marketBiases, setups]);
+  const visibleActiveSetups = botSettings.focusMode === 'focus'
+    ? focusLockedSetup ? [focusLockedSetup] : []
+    : rankedActiveSetups;
+  const selectedSetup = botSettings.focusMode === 'focus'
+    ? focusLockedSetup
     : activeSetups.find(setup => setup.id === selectedSetupId)
       ?? activeSetups.find(setup => setup.timeframe === timeframe)
       ?? null;
@@ -1128,24 +1216,6 @@ export default function EntryBot() {
   const nextScanCountdown = remainingMs === null
     ? botSettings.interval === 'manual' ? 'Manual' : '—'
     : `${Math.floor(remainingMs / 60_000)}m ${String(Math.floor((remainingMs % 60_000) / 1000)).padStart(2, '0')}s`;
-
-  const stats = useMemo(() => {
-    const wins = setups.filter(setup => setup.status === 'TP2 HIT' || setup.status === 'TP3 HIT').length;
-    const losses = setups.filter(setup => setup.status === 'CUT LOSS' && (setup.resultR ?? -1) < 0).length;
-    const breakeven = setups.filter(setup => setup.status === 'CUT LOSS' && setup.resultR === 0).length;
-    const closed = setups.filter(setup => typeof setup.resultR === 'number');
-    const expectancy = closed.length ? closed.reduce((sum, setup) => sum + (setup.resultR || 0), 0) / closed.length : 0;
-    const resolved = wins + losses + breakeven;
-    return {
-      total: setups.length,
-      ongoing: setups.filter(isActive).length,
-      wins,
-      losses,
-      breakeven,
-      winPercent: resolved ? (wins / resolved) * 100 : 0,
-      expectancy,
-    };
-  }, [setups]);
 
   const filteredHistory = useMemo(() => setups
     .filter(setup => methodFilter === 'ALL' || setup.method === methodFilter)
@@ -1172,6 +1242,13 @@ export default function EntryBot() {
         nextScanAt: intervalMs === null ? null : Date.now() + intervalMs,
       };
     });
+  };
+
+  const changeFocusMode = (focusMode: 'focus' | 'all') => {
+    if (focusMode === botSettings.focusMode) return;
+    localDataRevisionRef.current += 1;
+    resetGenerationRef.current += 1;
+    setBotSettings(current => ({ ...current, focusMode }));
   };
 
   const clearSignalHistory = () => {
@@ -1207,7 +1284,7 @@ export default function EntryBot() {
         newsClearConfirmed,
         withHtfBiasOnly,
         includeHigherTimeframeEntries,
-        bestSetupOnly,
+        focusMode: botSettings.focusMode,
       });
       enqueueCloudSync(async () => {
         let failed = false;
@@ -1325,6 +1402,18 @@ export default function EntryBot() {
                     <option value="manual">Manual</option><option value="15m">15m</option><option value="30m">30m</option>
                   </select>
                 </label>
+                <span className="ml-auto text-[10px] font-medium text-slate-500">Mode</span>
+                <div className="inline-flex rounded-lg border border-navyLine bg-navyCard p-0.5" role="group" aria-label="Entry Bot mode">
+                  {(['focus', 'all'] as const).map(mode => (
+                    <button
+                      key={mode}
+                      type="button"
+                      aria-pressed={botSettings.focusMode === mode}
+                      onClick={() => changeFocusMode(mode)}
+                      className={`rounded-md px-2.5 py-1 text-[10px] font-semibold capitalize transition ${botSettings.focusMode === mode ? 'bg-mint text-navySidebar' : 'text-slate-400 hover:text-white'}`}
+                    >{mode === 'focus' ? 'Focus' : 'All'}</button>
+                  ))}
+                </div>
                 <span className="text-[10px] text-slate-500">Last scanned (MYT): <strong className="font-medium text-slate-300">{formatMytTimestamp(botSettings.lastScannedAt)}</strong></span>
                 <span className="text-[10px] text-slate-500">Next scan: <strong className="font-medium text-slate-300">{botSettings.enabled ? nextScanCountdown : 'OFF'}</strong></span>
                 <span className="text-[10px] text-slate-500">Credits today: <strong className="font-medium text-slate-300">{botSettings.creditsToday}</strong></span>
@@ -1339,18 +1428,6 @@ export default function EntryBot() {
               <div className="flex flex-wrap items-center gap-1.5">
                 <button onClick={() => void scanAllTimeframes()} disabled={loadingLive} className="inline-flex items-center gap-1.5 rounded-lg border border-mint/30 bg-mint/10 px-2.5 py-1.5 text-xs font-semibold text-mint hover:bg-mint/15 disabled:opacity-40">{loadingLive ? scanProgress || 'Scanning…' : 'Scan All TFs'}</button>
                 <button onClick={() => void refreshSyncSnapshot()} disabled={syncRefreshing} className="inline-flex items-center gap-1 rounded-lg border border-navyLine bg-navyBg px-2 py-1.5 text-xs text-slate-300 hover:border-mint/40 hover:text-white disabled:opacity-40" aria-label="Refresh synced paper bot data" title="Refresh synced paper bot data"><RefreshCw className={`h-3.5 w-3.5 ${syncRefreshing ? 'animate-spin' : ''}`} /> Sync</button>
-                <button onClick={() => setPlaying(true)} disabled={playing || live} className="inline-flex items-center gap-1.5 rounded-lg border border-navyLine bg-navyBg px-2.5 py-1.5 text-xs text-slate-200 hover:border-mint/50 disabled:opacity-40"><Play className="h-3.5 w-3.5" /> Play</button>
-                <button onClick={() => setPlaying(false)} disabled={!playing} className="inline-flex items-center gap-1.5 rounded-lg border border-navyLine bg-navyBg px-2.5 py-1.5 text-xs text-slate-200 hover:border-mint/50 disabled:opacity-40"><Pause className="h-3.5 w-3.5" /> Pause</button>
-                <button onClick={advanceOne} disabled={live} className="inline-flex items-center gap-1.5 rounded-lg border border-navyLine bg-navyBg px-2.5 py-1.5 text-xs text-slate-200 hover:border-mint/50 disabled:opacity-40"><SkipForward className="h-3.5 w-3.5" /> Next</button>
-                <button onClick={resetSimulation} className="inline-flex items-center gap-1.5 rounded-lg border border-navyLine bg-navyBg px-2.5 py-1.5 text-xs text-slate-200 hover:border-mint/50"><RotateCcw className="h-3.5 w-3.5" /> Reset</button>
-                {!live && (
-                  <label className="ml-1 inline-flex items-center gap-1.5 text-[11px] text-slate-400">
-                    Speed
-                    <select value={speed} onChange={event => setSpeed(Number(event.target.value))} className="rounded-md border border-navyLine bg-navyBg px-1.5 py-1 text-xs text-white">
-                      <option value={1}>1×</option><option value={2}>2×</option><option value={4}>4×</option>
-                    </select>
-                  </label>
-                )}
               </div>
             </div>
             <div className="mb-3 flex min-w-0 flex-wrap items-center gap-2 rounded-lg border border-navyLine bg-navyBg/70 px-2.5 py-2" aria-label="Market bias and current session">
@@ -1367,50 +1444,52 @@ export default function EntryBot() {
                 Loading and scanning market timeframes…
               </div>
             ) : <CandleChart candles={candles} setup={selectedSetup} timeframe={timeframe} />}
-            <div className="mt-3 flex min-w-0 flex-col gap-2">
-              <div className="flex flex-wrap gap-1.5" aria-label="Toggle chart setup methods">
-                {BOT_METHODS.map(method => (
-                  <button
-                    key={method}
-                    onClick={() => toggleMethod(method)}
-                    aria-pressed={enabledMethods.includes(method)}
-                    className={`rounded-full border px-2.5 py-1 text-[10px] font-semibold transition ${enabledMethods.includes(method) ? 'border-mint/40 bg-mint/10 text-mint' : 'border-navyLine bg-navyBg text-slate-500'}`}
-                  >{method}</button>
-                ))}
-              </div>
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                <label className="flex items-center gap-2 text-[11px] text-slate-400">
-                  Min Confluence
-                  <select value={minConfluence} onChange={event => {
-                    localDataRevisionRef.current += 1;
-                    setMinConfluence(Number(event.target.value) as 3 | 4 | 5);
-                  }} className="rounded-lg border border-navyLine bg-navyBg px-2 py-1.5 text-xs text-white">
-                    <option value={3}>3/5</option><option value={4}>4/5</option><option value={5}>5/5</option>
-                  </select>
-                </label>
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                  <label className="inline-flex items-center gap-2 text-[10px] text-slate-400">
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button type="button" onClick={() => setFiltersOpen(open => !open)} aria-expanded={filtersOpen} className={`rounded-lg border px-2.5 py-1.5 text-xs transition ${filtersOpen ? 'border-mint/40 bg-mint/10 text-mint' : 'border-navyLine bg-navyBg text-slate-300 hover:border-mint/40 hover:text-white'}`}>Filters {filtersOpen ? '−' : '+'}</button>
+              <button type="button" onClick={() => setLiveDataOpen(open => !open)} aria-expanded={liveDataOpen} className="rounded-lg border border-navyLine bg-navyBg px-2.5 py-1.5 text-xs text-slate-300 hover:border-mint/40 hover:text-white">{liveDataOpen ? 'Hide Live Data' : 'Live Data'}</button>
+              {!live && <button type="button" onClick={() => setSimulationToolsOpen(open => !open)} aria-expanded={simulationToolsOpen} className="rounded-lg border border-navyLine bg-navyBg px-2.5 py-1.5 text-xs text-slate-300 hover:border-mint/40 hover:text-white">{simulationToolsOpen ? 'Hide Tools' : 'Simulation Tools'}</button>}
+              <span className="ml-auto text-[10px] text-slate-500">Includes $0.30 simulated spread.</span>
+            </div>
+            {filtersOpen && (
+              <div className="mt-2 space-y-3 rounded-xl border border-navyLine bg-navyBg/70 p-3">
+                <div>
+                  <p className="mb-2 text-[10px] font-semibold uppercase tracking-wide text-slate-500">Methods</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {BOT_METHODS.map(method => (
+                      <button
+                        key={method}
+                        onClick={() => toggleMethod(method)}
+                        aria-pressed={enabledMethods.includes(method)}
+                        className={`rounded-full border px-2.5 py-1 text-[10px] font-semibold transition ${enabledMethods.includes(method) ? 'border-mint/40 bg-mint/10 text-mint' : 'border-navyLine bg-navyCard text-slate-500'}`}
+                      >{method}</button>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+                  <label className="flex items-center gap-2 text-[11px] text-slate-400">
+                    Min Confluence
+                    <select value={minConfluence} onChange={event => {
+                      localDataRevisionRef.current += 1;
+                      setMinConfluence(Number(event.target.value) as 3 | 4 | 5);
+                    }} className="rounded-lg border border-navyLine bg-navyCard px-2 py-1.5 text-xs text-white">
+                      <option value={3}>3/5</option><option value={4}>4/5</option><option value={5}>5/5</option>
+                    </select>
+                  </label>
+                  <label className="inline-flex items-center gap-2 text-[11px] text-slate-400">
                     <input type="checkbox" checked={withHtfBiasOnly} onChange={event => {
                       localDataRevisionRef.current += 1;
                       setWithHtfBiasOnly(event.target.checked);
                     }} className="accent-[#52D1B8]" />
                     With HTF Bias Only
                   </label>
-                  <label className="inline-flex items-center gap-2 text-[10px] text-slate-400">
-                    <input type="checkbox" checked={bestSetupOnly} onChange={event => {
-                      localDataRevisionRef.current += 1;
-                      setBestSetupOnly(event.target.checked);
-                    }} className="accent-[#52D1B8]" />
-                    Best Setup Only
-                  </label>
-                  <label className="inline-flex items-center gap-2 text-[10px] text-slate-400">
+                  <label className="inline-flex items-center gap-2 text-[11px] text-slate-400">
                     <input type="checkbox" checked={includeHigherTimeframeEntries} onChange={event => {
                       localDataRevisionRef.current += 1;
                       setIncludeHigherTimeframeEntries(event.target.checked);
                     }} className="accent-[#52D1B8]" />
                     Include H1/H4 entries
                   </label>
-                  <label className="inline-flex items-center gap-2 text-[10px] text-slate-400">
+                  <label className="inline-flex items-center gap-2 text-[11px] text-slate-400">
                     <input type="checkbox" checked={newsClearConfirmed} onChange={event => {
                       localDataRevisionRef.current += 1;
                       setNewsClearConfirmed(event.target.checked);
@@ -1419,51 +1498,49 @@ export default function EntryBot() {
                   </label>
                 </div>
               </div>
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            )}
+            {liveDataOpen && (
+              <div className="mt-2 space-y-2 rounded-xl border border-navyLine bg-navyBg/70 p-3">
                 {normalizedEnvApiKey && !manualOverride ? (
-                  <div className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg border border-profit/20 bg-profit/5 px-3 py-2">
+                  <div className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-profit/20 bg-profit/5 px-3 py-2">
                     <span className="truncate text-[11px] font-medium text-profit">{live ? 'Connected via env key' : loadingLive ? 'Connecting via env key…' : 'Environment key configured'}</span>
                     <button onClick={() => setManualOverride(true)} className="shrink-0 text-[11px] text-slate-400 underline underline-offset-2 hover:text-white">Use manual key</button>
                   </div>
                 ) : (
-                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
                     <label htmlFor="entry-bot-api-key" className="shrink-0 text-[11px] text-slate-500">Twelve Data key</label>
-                    <input id="entry-bot-api-key" type="password" autoComplete="off" value={apiKey} onChange={event => setApiKey(event.target.value)} placeholder="Optional" className="min-w-0 flex-1 rounded-lg border border-navyLine bg-navyBg px-2.5 py-1.5 text-xs text-white placeholder:text-slate-600" />
-                    <button onClick={() => void scanAllTimeframes(activeLiveKey)} disabled={loadingLive || !activeLiveKey} className="shrink-0 rounded-lg border border-navyLine bg-navyBg px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-mint/50 disabled:opacity-40">{loadingLive ? 'Scanning…' : 'Connect Live'}</button>
+                    <input id="entry-bot-api-key" type="password" autoComplete="off" value={apiKey} onChange={event => setApiKey(event.target.value)} placeholder="Optional" className="min-w-0 flex-1 rounded-lg border border-navyLine bg-navyCard px-2.5 py-1.5 text-xs text-white placeholder:text-slate-600" />
+                    <button onClick={() => void scanAllTimeframes(activeLiveKey)} disabled={loadingLive || !activeLiveKey} className="rounded-lg border border-navyLine bg-navyCard px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-mint/50 disabled:opacity-40">{loadingLive ? 'Scanning…' : 'Connect Live'}</button>
                     {normalizedEnvApiKey && manualOverride && (
                       <button onClick={() => { setManualOverride(false); void scanAllTimeframes(normalizedEnvApiKey); }} disabled={loadingLive} className="shrink-0 text-[11px] text-slate-400 underline underline-offset-2 hover:text-white">Use env key</button>
                     )}
                   </div>
                 )}
+                {!live && !(normalizedEnvApiKey && !manualOverride) && (
+                  <p className="text-[10px] leading-relaxed text-slate-500">
+                    For real live XAUUSD candles, <a href="https://twelvedata.com/pricing" target="_blank" rel="noreferrer" className="text-mint underline underline-offset-2">get a free Twelve Data API key</a>, paste it above, then connect. The key stays in this browser&apos;s localStorage.
+                  </p>
+                )}
               </div>
-              {!live && !(normalizedEnvApiKey && !manualOverride) && (
-                <p className="text-[10px] leading-relaxed text-slate-500">
-                  For real live XAUUSD candles, <a href="https://twelvedata.com/pricing" target="_blank" rel="noreferrer" className="text-mint underline underline-offset-2">get a free Twelve Data API key</a>, paste it above, then connect. The key stays in this browser&apos;s localStorage.
-                </p>
-              )}
-              {error && <p role="status" className="text-[11px] text-amber-300">{error}</p>}
-              <p className="text-[10px] text-slate-500">Signals are paper-only, cached in this browser, and synced to your account when available. Live data requires your Twelve Data key; without it, the chart stays in Simulation mode. News-clear uses your manual calendar check; no news feed is connected.</p>
-              {syncWarning && <p role="status" className="text-[10px] text-slate-600">Cloud sync unavailable; using local data. Tap Sync to retry.</p>}
-              <p className="text-[10px] text-slate-600">Includes $0.30 simulated spread.</p>
-            </div>
+            )}
+            {simulationToolsOpen && !live && (
+              <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl border border-navyLine bg-navyBg/70 p-3">
+                <button onClick={() => setPlaying(true)} disabled={playing} className="inline-flex items-center gap-1.5 rounded-lg border border-navyLine bg-navyCard px-2.5 py-1.5 text-xs text-slate-200 hover:border-mint/50 disabled:opacity-40"><Play className="h-3.5 w-3.5" /> Play</button>
+                <button onClick={() => setPlaying(false)} disabled={!playing} className="inline-flex items-center gap-1.5 rounded-lg border border-navyLine bg-navyCard px-2.5 py-1.5 text-xs text-slate-200 hover:border-mint/50 disabled:opacity-40"><Pause className="h-3.5 w-3.5" /> Pause</button>
+                <button onClick={advanceOne} className="inline-flex items-center gap-1.5 rounded-lg border border-navyLine bg-navyCard px-2.5 py-1.5 text-xs text-slate-200 hover:border-mint/50"><SkipForward className="h-3.5 w-3.5" /> Next</button>
+                <button onClick={resetSimulation} className="inline-flex items-center gap-1.5 rounded-lg border border-navyLine bg-navyCard px-2.5 py-1.5 text-xs text-slate-200 hover:border-mint/50"><RotateCcw className="h-3.5 w-3.5" /> Reset</button>
+                <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-400">
+                  Speed
+                  <select value={speed} onChange={event => setSpeed(Number(event.target.value))} className="rounded-md border border-navyLine bg-navyCard px-1.5 py-1 text-xs text-white">
+                    <option value={1}>1×</option><option value={2}>2×</option><option value={4}>4×</option>
+                  </select>
+                </label>
+              </div>
+            )}
+            {error && <p role="status" className="mt-2 text-[11px] text-amber-300">{error}</p>}
+            {syncWarning && <p role="status" className="mt-2 text-[10px] text-slate-500">Cloud sync unavailable; using local data. Tap Sync to retry.</p>}
           </div>
 
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
-            {[
-              ['Total Setups', stats.total, 'text-white'],
-              ['Ongoing', stats.ongoing, 'text-amber-300'],
-              ['Wins', stats.wins, 'text-profit'],
-              ['Losses', stats.losses, 'text-loss'],
-              ['Breakeven', stats.breakeven, 'text-slate-300'],
-              ['Win %', `${stats.winPercent.toFixed(1)}%`, 'text-mint'],
-              ['Expectancy', `${stats.expectancy >= 0 ? '+' : ''}${stats.expectancy.toFixed(2)}R`, 'text-mint'],
-            ].map(([label, value, color]) => (
-              <div key={String(label)} className="min-w-0 rounded-xl border border-navyLine bg-navyCard px-3 py-2.5">
-                <div className="truncate text-[10px] text-slate-500">{label}</div>
-                <div className={`mt-1 text-lg font-bold tabular-nums ${color}`}>{value}</div>
-              </div>
-            ))}
-          </div>
         </div>
 
         <aside className="min-w-0 space-y-4">
@@ -1471,14 +1548,14 @@ export default function EntryBot() {
             <div className="mb-3 flex items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-white">Active Setups</h2>
               <span className="rounded-full bg-navyBg px-2 py-0.5 text-[10px] text-slate-400">
-                {bestSetupOnly ? `${visibleActiveSetups.length} of ${activeSetups.length}` : activeSetups.length}
+                {botSettings.focusMode === 'focus' ? (focusLockedSetup ? 1 : 0) : activeSetups.length}
               </span>
             </div>
             {initialScanPending ? (
               <div className="rounded-xl border border-dashed border-navyLine px-3 py-6 text-center text-xs text-slate-500">Loading market candles and reconciling paper setups…</div>
-            ) : activeSetups.length === 0 ? (
+            ) : visibleActiveSetups.length === 0 ? (
               <div className="rounded-xl border border-dashed border-navyLine px-3 py-6 text-center text-xs text-slate-500">
-                Waiting for next fresh setup…
+                {botSettings.focusMode === 'focus' ? 'No active setup — waiting for next clean signal.' : 'Waiting for next fresh setup…'}
               </div>
             ) : (
               <div className="space-y-3">

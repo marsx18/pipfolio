@@ -83,6 +83,8 @@ export interface SetupDetectionOptions {
   existingSetups?: Setup[];
   cooldownBars?: number;
   maxActiveSetups?: number;
+  focusMode?: boolean;
+  compareSetups?: (a: Setup, b: Setup) => number;
 }
 
 export const BOT_METHODS: BotMethod[] = ['FVG', 'IFVG', 'MSNR', 'SBR/RBS', 'BOS/CHoCH', 'QM'];
@@ -342,14 +344,17 @@ export function detectSetups(
     .filter(setup => !options.enabledMethods || options.enabledMethods.includes(setup.method))
     .filter(setup => !options.allowedDirections || options.allowedDirections.includes(setup.direction))
     .filter(setup => Object.values(setup.confluence).filter(Boolean).length >= (options.minConfluence ?? 4))
-    .sort((a, b) => Object.values(b.confluence).filter(Boolean).length - Object.values(a.confluence).filter(Boolean).length);
+    .sort(options.focusMode && options.compareSetups
+      ? options.compareSetups
+      : (a, b) => Object.values(b.confluence).filter(Boolean).length - Object.values(a.confluence).filter(Boolean).length);
 
   const existing = options.existingSetups ?? [];
+  if (options.focusMode && existing.some(setup => setup.status === 'PENDING' || setup.status === 'ONGOING')) return [];
   const activeStatuses: SetupStatus[] = ['PENDING', 'ONGOING', 'TP1 HIT'];
-  let activeCount = existing.filter(setup =>
+  let activeCount = options.focusMode ? 0 : existing.filter(setup =>
     setup.timeframe === timeframe && activeStatuses.includes(setup.status),
   ).length;
-  const maxActive = options.maxActiveSetups ?? 2;
+  const maxActive = options.focusMode ? 1 : options.maxActiveSetups ?? 2;
   const cooldown = options.cooldownBars ?? 8;
   const lastTime = candles[candles.length - 1].time;
   const accepted: Setup[] = [];
@@ -373,7 +378,7 @@ export function detectSetups(
     accepted.push(candidate);
     activeCount += 1;
   }
-  return accepted;
+  return options.focusMode ? accepted.slice(0, 1) : accepted;
 }
 
 export function updateSetupWithCandle(setup: Setup, candle: Candle, timeframe: BotTimeframe): Setup {

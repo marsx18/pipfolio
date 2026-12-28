@@ -4,6 +4,7 @@ import type { BotMethod, Setup, SetupDetectionOptions } from './setupDetector';
 export interface SyncedBotSettings {
   botEnabled: boolean;
   interval: 'manual' | '15m' | '30m';
+  focusMode: 'focus' | 'all';
   scanBaselineMs: number;
   lastScannedMs: number | null;
   creditsUsed: number;
@@ -13,7 +14,6 @@ export interface SyncedBotSettings {
   newsClearConfirmed: boolean;
   withHtfBiasOnly: boolean;
   includeHigherTimeframeEntries: boolean;
-  bestSetupOnly: boolean;
 }
 
 export interface BotSyncSnapshot {
@@ -129,10 +129,12 @@ export function normalizeSyncedBotSettings(
 ): SyncedBotSettings {
   const minConfluence = value?.minConfluence;
   const interval = value?.interval;
+  const focusMode = value?.focusMode;
   const enabledMethods = value?.enabledMethods;
   return {
     botEnabled: typeof value?.botEnabled === 'boolean' ? value.botEnabled : fallback.botEnabled,
     interval: interval === 'manual' || interval === '30m' ? interval : interval === '15m' ? '15m' : fallback.interval,
+    focusMode: focusMode === 'all' ? 'all' : focusMode === 'focus' ? 'focus' : fallback.focusMode,
     scanBaselineMs: typeof value?.scanBaselineMs === 'number' ? value.scanBaselineMs : fallback.scanBaselineMs,
     lastScannedMs: typeof value?.lastScannedMs === 'number' ? value.lastScannedMs : fallback.lastScannedMs,
     creditsUsed: typeof value?.creditsUsed === 'number' ? value.creditsUsed : fallback.creditsUsed,
@@ -144,18 +146,18 @@ export function normalizeSyncedBotSettings(
     includeHigherTimeframeEntries: typeof value?.includeHigherTimeframeEntries === 'boolean'
       ? value.includeHigherTimeframeEntries
       : fallback.includeHigherTimeframeEntries,
-    bestSetupOnly: typeof value?.bestSetupOnly === 'boolean' ? value.bestSetupOnly : fallback.bestSetupOnly,
   };
 }
 
 export function toSyncedBotSettings(
   bot: { enabled: boolean; interval: 'manual' | '15m' | '30m'; scanBaselineMs: number; lastScannedAt: number | null; creditsToday: number; creditsDate: string },
   filters: Pick<SetupDetectionOptions, 'enabledMethods' | 'minConfluence' | 'newsClearConfirmed'> &
-    Pick<SyncedBotSettings, 'withHtfBiasOnly' | 'includeHigherTimeframeEntries' | 'bestSetupOnly'>,
+    Pick<SyncedBotSettings, 'withHtfBiasOnly' | 'includeHigherTimeframeEntries' | 'focusMode'>,
 ): SyncedBotSettings {
   return {
     botEnabled: bot.enabled,
     interval: bot.interval,
+    focusMode: filters.focusMode,
     scanBaselineMs: bot.scanBaselineMs,
     lastScannedMs: bot.lastScannedAt,
     creditsUsed: bot.creditsToday,
@@ -165,6 +167,5 @@ export function toSyncedBotSettings(
     newsClearConfirmed: filters.newsClearConfirmed ?? false,
     withHtfBiasOnly: filters.withHtfBiasOnly,
     includeHigherTimeframeEntries: filters.includeHigherTimeframeEntries,
-    bestSetupOnly: filters.bestSetupOnly,
   };
 }
