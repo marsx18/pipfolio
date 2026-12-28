@@ -37,6 +37,15 @@ export interface Setup {
   resultR?: number;
 }
 
+export interface SetupDetectionOptions {
+  minConfluence?: 3 | 4 | 5;
+  newsClearConfirmed?: boolean;
+  enabledMethods?: BotMethod[];
+  existingSetups?: Setup[];
+  cooldownBars?: number;
+  maxActiveSetups?: number;
+}
+
 export const BOT_METHODS: BotMethod[] = ['FVG', 'IFVG', 'MSNR', 'SBR/RBS', 'BOS/CHoCH', 'QM'];
 export const BOT_TIMEFRAMES: BotTimeframe[] = ['M5', 'M15', 'H1', 'H4'];
 
@@ -47,9 +56,24 @@ export const timeframeMilliseconds: Record<BotTimeframe, number> = {
   H4: 4 * 60 * 60_000,
 };
 
-function averageRange(candles: Candle[]): number {
+const MIN_STOP_DISTANCE: Record<BotTimeframe, number> = {
+  M5: 3,
+  M15: 4,
+  H1: 6,
+  H4: 10,
+};
+
+function averageTrueRange(candles: Candle[]): number {
   const recent = candles.slice(-14);
-  return recent.length ? recent.reduce((sum, candle) => sum + candle.high - candle.low, 0) / recent.length : 1;
+  if (!recent.length) return 1;
+  return recent.reduce((sum, candle, index) => {
+    const previousClose = recent[index - 1]?.close ?? candle.open;
+    return sum + Math.max(
+      candle.high - candle.low,
+      Math.abs(candle.high - previousClose),
+      Math.abs(candle.low - previousClose),
+    );
+  }, 0) / recent.length;
 }
 
 function makeSetup(
@@ -62,8 +86,15 @@ function makeSetup(
   zone?: { low: number; high: number },
 ): Setup | null {
   const last = candles[candles.length - 1];
-  const risk = Math.abs(entry - sl);
-  if (!last || !Number.isFinite(entry) || !Number.isFinite(sl) || risk <= 0.01) return null;
+  if (!last || !Number.isFinite(entry) || !Number.isFinite(sl)) return null;
+  const atr = averageTrueRange(candles);
+  const swing = candles.slice(-8);
+  const swingLow = Math.min(...swing.map(candle => candle.low));
+  const swingHigh = Math.max(...swing.map(candle => candle.high));
+  const atrBuffer = Math.max(atr * 0.25, 0.3);
+  const adjustedSl = direction === 'BUY'
+    ? Math.min(sl, swingLow - atrBuffer, entry - MIN_STOP_DISTANCE[timeframe])
+    : Math.max(sl, swingHigh + atrBuffer, entry + MIN_STOP_DISTANCE[timeframe]);
 
   const htfGroupSize: Record<BotTimeframe, number> = { M5: 3, M15: 4, H1: 4, H4: 6 };
   const closedCandles = candles.slice(0, -1);
@@ -79,7 +110,7 @@ function makeSetup(
   const killzone = (mytHour >= 15 && mytHour < 18) || (mytHour >= 20 && mytHour < 23);
   const sign = direction === 'BUY' ? 1 : -1;
   const roundedEntry = roundPrice(entry);
-  const roundedSl = roundPrice(sl);
+  const roundedSl = roundPrice(adjustedSl);
   const riskDistance = Math.abs(roundedEntry - roundedSl);
 
   return {
@@ -113,7 +144,7 @@ function roundPrice(value: number): number {
 function detectFvg(candles: Candle[], timeframe: BotTimeframe): Setup | null {
   if (candles.length < 3) return null;
   const [first, , third] = candles.slice(-3);
-  const buffer = Math.max(0.12, averageRange(candles) * 0.18);
+  const buffer = Math.max(0.12, averageTrueRange(candles) * 0.18);
   if (first.high < third.low) {
     const zone = { low: first.high, high: third.low };
     return makeSetup(candles, timeframe, 'FVG', 'BUY', (zone.low + zone.high) / 2, zone.low - buffer, zone);
@@ -131,7 +162,7 @@ function detectIfvg(candles: Candle[], timeframe: BotTimeframe): Setup | null {
   const last = candles[lastIndex];
   const previous = candles[lastIndex - 1];
   const start = Math.max(0, candles.length - 12);
-  const buffer = Math.max(0.12, averageRange(candles) * 0.18);
+  const buffer = Math.max(0.12, averageTrueRange(candles) * 0.18);
 
   for (let index = lastIndex - 3; index >= start; index -= 1) {
     const first = candles[index];
@@ -152,15 +183,15 @@ function detectMsnr(candles: Candle[], timeframe: BotTimeframe): Setup | null {
   if (candles.length < 2) return null;
   const previous = candles[candles.length - 2];
   const last = candles[candles.length - 1];
-  const buffer = Math.max(0.12, averageRange(candles) * 0.18);
+  const buffer = Math.max(0.12, averageTrueRange(candles) * 0.18);
   const previousBull = previous.close >= previous.open;
   const currentBull = last.close >= last.open;
 
   if (previousBull && !currentBull) {
-    return makeSetup(candles, timeframe, 'MSNR', 'SELL', previous.close, Math.max(previous.high, last.high) + buffer);
+    return makeSetup(candles, timeframe, 'MSNR', 'SELL', previous.close, Math.max(previous.high, last.high) + buffer, { low: previous.close - buffer * 0.25, high: previous.close + buffer * 0.25 });
   }
   if (!previousBull && currentBull) {
-    return makeSetup(candles, timeframe, 'MSNR', 'BUY', previous.close, Math.min(previous.low, last.low) - buffer);
+    return makeSetup(candles, timeframe, 'MSNR', 'BUY', previous.close, Math.min(previous.low, last.low) - buffer, { low: previous.close - buffer * 0.25, high: previous.close + buffer * 0.25 });
   }
   if (previousBull === currentBull && Math.abs(last.open - previous.close) <= buffer) {
     return makeSetup(
@@ -170,6 +201,7 @@ function detectMsnr(candles: Candle[], timeframe: BotTimeframe): Setup | null {
       currentBull ? 'BUY' : 'SELL',
       previous.close,
       currentBull ? Math.min(previous.low, last.low) - buffer : Math.max(previous.high, last.high) + buffer,
+      { low: previous.close - buffer * 0.25, high: previous.close + buffer * 0.25 },
     );
   }
   return null;
@@ -182,8 +214,8 @@ function detectSbrRbs(candles: Candle[], timeframe: BotTimeframe): Setup | null 
   const prior = candles.slice(-8, -3);
   const resistance = Math.max(...prior.map(candle => candle.high));
   const support = Math.min(...prior.map(candle => candle.low));
-  const tolerance = Math.max(0.15, averageRange(candles) * 0.2);
-  const buffer = Math.max(0.12, averageRange(candles) * 0.18);
+  const tolerance = Math.max(0.15, averageTrueRange(candles) * 0.2);
+  const buffer = Math.max(0.12, averageTrueRange(candles) * 0.18);
 
   if (breakout.close > resistance && last.low <= resistance + tolerance && last.close > resistance) {
     return makeSetup(candles, timeframe, 'SBR/RBS', 'BUY', resistance, Math.min(last.low, resistance) - buffer, { low: resistance - tolerance, high: resistance + tolerance });
@@ -201,7 +233,7 @@ function detectStructureBreak(candles: Candle[], timeframe: BotTimeframe): Setup
   const swing = candles.slice(-8, -1);
   const high = Math.max(...swing.map(candle => candle.high));
   const low = Math.min(...swing.map(candle => candle.low));
-  const buffer = Math.max(0.12, averageRange(candles) * 0.18);
+  const buffer = Math.max(0.12, averageTrueRange(candles) * 0.18);
 
   if (last.close > high && previous.close <= high) {
     return makeSetup(candles, timeframe, 'BOS/CHoCH', 'BUY', last.close, Math.min(last.low, high) - buffer);
@@ -223,8 +255,8 @@ function detectQuasimodo(candles: Candle[], timeframe: BotTimeframe): Setup | nu
   const retest = candles[candles.length - 1];
   const necklineHigh = Math.max(...necklineBars.map(candle => candle.high));
   const necklineLow = Math.min(...necklineBars.map(candle => candle.low));
-  const tolerance = Math.max(0.2, averageRange(candles) * 0.24);
-  const buffer = Math.max(0.12, averageRange(candles) * 0.18);
+  const tolerance = Math.max(0.2, averageTrueRange(candles) * 0.24);
+  const buffer = Math.max(0.12, averageTrueRange(candles) * 0.18);
 
   const bullishHeadSweep = left.low < leftInner.low && head.low < left.low - tolerance && rightInner.low > head.low;
   if (
@@ -244,17 +276,53 @@ function detectQuasimodo(candles: Candle[], timeframe: BotTimeframe): Setup | nu
   return null;
 }
 
-export function detectSetups(candles: Candle[], timeframe: BotTimeframe): Setup[] {
+export function detectSetups(
+  candles: Candle[],
+  timeframe: BotTimeframe,
+  options: SetupDetectionOptions = {},
+): Setup[] {
   if (candles.length < 2) return [];
-  const found = [
+  const candidates = [
     detectFvg(candles, timeframe),
     detectIfvg(candles, timeframe),
     detectMsnr(candles, timeframe),
     detectSbrRbs(candles, timeframe),
     detectStructureBreak(candles, timeframe),
     detectQuasimodo(candles, timeframe),
-  ];
-  return found.filter((setup): setup is Setup => setup !== null);
+  ].filter((setup): setup is Setup => setup !== null)
+    .map(setup => ({
+      ...setup,
+      confluence: { ...setup.confluence, newsClear: options.newsClearConfirmed ?? false },
+    }))
+    .filter(setup => !options.enabledMethods || options.enabledMethods.includes(setup.method))
+    .filter(setup => Object.values(setup.confluence).filter(Boolean).length >= (options.minConfluence ?? 4))
+    .sort((a, b) => Object.values(b.confluence).filter(Boolean).length - Object.values(a.confluence).filter(Boolean).length);
+
+  const existing = options.existingSetups ?? [];
+  const activeStatuses: SetupStatus[] = ['PENDING', 'ONGOING', 'TP1 HIT'];
+  let activeCount = existing.filter(setup => activeStatuses.includes(setup.status)).length;
+  const maxActive = options.maxActiveSetups ?? 2;
+  const cooldown = options.cooldownBars ?? 8;
+  const lastTime = candles[candles.length - 1].time;
+  const accepted: Setup[] = [];
+
+  for (const candidate of candidates) {
+    if (activeCount >= maxActive) break;
+    const hasSameCandleSignal = existing.some(setup => setup.createdAt === candidate.createdAt) ||
+      accepted.some(setup => setup.createdAt === candidate.createdAt);
+    if (hasSameCandleSignal) continue;
+
+    const coolingDown = existing.some(setup =>
+      setup.method === candidate.method &&
+      setup.timeframe === candidate.timeframe &&
+      lastTime - setup.createdAt < timeframeMilliseconds[timeframe] * cooldown,
+    );
+    if (coolingDown) continue;
+
+    accepted.push(candidate);
+    activeCount += 1;
+  }
+  return accepted;
 }
 
 export function updateSetupWithCandle(setup: Setup, candle: Candle, timeframe: BotTimeframe): Setup {
