@@ -1,5 +1,6 @@
 import { CHECKLIST_ITEMS } from '../data/defaultNotes';
 import type { Currency } from '../types';
+import { ChevronDown } from 'lucide-react';
 
 interface CalculatorProps {
   cur: Currency;
@@ -57,7 +58,7 @@ export default function Calculator({
           <div><label className="text-xs text-slate-400">SL Distance ($ move)</label><input type="number" step="0.5" value={calcSl} onChange={e => setCalcSl(Number(e.target.value))} className="w-full mt-1 rounded-lg border border-navyLine bg-navyBg px-3 py-2 text-sm text-white tabular" /></div>
           <div><label className="text-xs text-slate-400">TP Distance ($ move)</label><input type="number" step="0.5" value={calcTp} onChange={e => setCalcTp(Number(e.target.value))} className="w-full mt-1 rounded-lg border border-navyLine bg-navyBg px-3 py-2 text-sm text-white tabular" /></div>
           <div><label className="text-xs text-slate-400">Gold Price</label><input type="number" value={calcPrice} onChange={e => setCalcPrice(Number(e.target.value))} className="w-full mt-1 rounded-lg border border-navyLine bg-navyBg px-3 py-2 text-sm text-white tabular" /></div>
-          <div><label className="text-xs text-slate-400">Leverage</label><select value={calcLev} onChange={e => setCalcLev(Number(e.target.value))} className="w-full mt-1 rounded-lg border border-navyLine bg-navyBg px-3 py-2 pr-8 text-sm text-white">{[100,200,500,1000,2000].map(l => <option key={l} value={l}>1:{l}</option>)}</select></div>
+          <div><label className="text-xs text-slate-400">Leverage</label><div className="relative mt-1"><select value={calcLev} onChange={e => setCalcLev(Number(e.target.value))} className="w-full appearance-none rounded-lg border border-navyLine bg-navyBg px-3 py-2 pr-10 text-sm text-white">{[100,200,500,1000,2000].map(l => <option key={l} value={l}>1:{l}</option>)}</select><ChevronDown aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /></div></div>
         </div>
         <div className="grid grid-cols-2 gap-3 pt-3 border-t border-navyLine">
           <div className="rounded-xl bg-navyBg p-3 border border-navyLine"><div className="text-[11px] text-slate-400">Recommended Lot</div><div className="text-xl font-bold text-mint tabular mt-1">{lots.toFixed(2)} lots</div></div>

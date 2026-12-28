@@ -55,6 +55,9 @@ function localizeOverlayLabel(label: string, lang: NoteLang): string {
     'NY expansion': 'Lonjakan NY',
   };
   if (exact[label]) return exact[label];
+  if (label.startsWith('Breakeven = ')) return `Pulang modal = ${label.slice('Breakeven = '.length)}`;
+  const pace = label.match(/^Breakeven pace: 1 win per (\d+) loss(?:es)?$/);
+  if (pace) return `Kadar pulang modal: 1 kemenangan bagi setiap ${pace[1]} kerugian`;
   if (label.startsWith('Risk ')) return `Risiko ${label.slice(5)}`;
   if (label.startsWith('Reward ')) return `Ganjaran ${label.slice(7)}`;
   if (label.startsWith('Buy entry ')) return `Entry beli ${label.slice(10)}`;
@@ -68,11 +71,11 @@ function buildSessions(): Def {
     { o: 2635.8, c: 2634.4, h: 2636.6, l: 2633.7 }, { o: 2634.4, c: 2635, h: 2635.8, l: 2633.9 },
     { o: 2635, c: 2632.2, h: 2635.6, l: 2631.4 }, { o: 2632.2, c: 2639, h: 2639.8, l: 2631.8 }, { o: 2639, c: 2644, h: 2645, l: 2638 },
     { o: 2644, c: 2642, h: 2645.5, l: 2640.5 }, { o: 2642, c: 2646, h: 2647, l: 2641.5 },
-    { o: 2646, c: 2650, h: 2651, l: 2645 }, { o: 2650, c: 2655, h: 2656, l: 2649 }, { o: 2655, c: 2652, h: 2656.5, l: 2651 }, { o: 2652, c: 2654, h: 2655, l: 2650.5 },
+    { o: 2646, c: 2650, h: 2651, l: 2645 }, { o: 2650, c: 2655, h: 2656, l: 2649 }, { o: 2655, c: 2652, h: 2656.5, l: 2651 },     { o: 2652, c: 2654, h: 2655, l: 2650.5 }, { o: 2654, c: 2657, h: 2658, l: 2653 }, { o: 2657, c: 2655, h: 2659, l: 2654 },
   ];
   const Y = mkY(2626, 2661);
   const total = candles.length, step = PW / total;
-  const sx = [L + 1, L + step * 5 + 1, L + step * 10 + 1], sw = [step * 5 - 2, step * 5 - 2, step * 4 - 1];
+  const sx = [L + 1, L + step * 5 + 1, L + step * 10 + 1], sw = [step * 5 - 2, step * 5 - 2, step * 6 - 1];
   const bands = (active: number) => [
     band(sx[0], 175, sw[0], 19, BLUE, 'Asia', active === 0), band(sx[1], 175, sw[1], 19, MINT, 'London', active === 1), band(sx[2], 175, sw[2], 19, VIOLET, 'New York', active === 2),
   ];
@@ -84,7 +87,7 @@ function buildSessions(): Def {
       { visible: 5, hi: [0, 1, 2, 3, 4], over: [backdrop(0), ah, al, ...bands(0)], en: 'Asian session (08:00–15:00 MYT) builds a tight box: mark its high and low before London arrives.', bm: 'Sesi Asia (08:00–15:00 MYT) membina kotak yang kemas: tandakan high dan low sebelum London masuk.' },
       { visible: 8, hi: [5], over: [backdrop(1), ah, al, mark(cx(5, total), Y(2631.4), 'up', 'Sweep SSL', BLUE), ...bands(1)], en: 'At the London open, price often fakes below the Asian Low to sweep liquidity and trap early sellers.', bm: 'Sebaik London buka, harga kerap menipu di bawah Asian Low untuk sapu liquidity dan perangkap seller awal.' },
       { visible: 10, hi: [6, 7], over: [backdrop(1), line(Y(2631.4), { color: BLUE, dash: '3 3', label: 'Sweep low' }), ...bands(1)], en: 'Between 15:00 and 17:00 MYT, London often reverses sharply after the sweep and delivers the first real expansion.', bm: 'Antara 15:00 hingga 17:00 MYT, London kerap membalikkan arah dengan tajam selepas sweep dan menghasilkan expansion sebenar pertama.' },
-      { visible: total, hi: [10, 11, 12, 13], over: [backdrop(2), mark(cx(12, total), Y(2656.5), 'down', 'NY expansion', VIOLET), ...bands(2)], en: 'The New York overlap (20:00–23:00 MYT) brings peak volatility and USD news, so wait for confirmation instead of chasing candles.', bm: 'Pertindihan New York (20:00–23:00 MYT) membawa volatility kemuncak dan berita USD, jadi tunggu pengesahan daripada mengejar candle.' },
+      { visible: total, hi: [10, 11, 12, 13, 14, 15], over: [backdrop(2), mark(cx(12, total), Y(2656.5), 'down', 'NY expansion', VIOLET), ...bands(2)], en: 'The New York overlap (20:00–23:00 MYT) brings peak volatility and USD news, so wait for confirmation instead of chasing candles.', bm: 'Pertindihan New York (20:00–23:00 MYT) membawa volatility kemuncak dan berita USD, jadi tunggu pengesahan daripada mengejar candle.' },
     ],
   };
 }
@@ -94,7 +97,7 @@ function buildStructure(): Def {
     { o: 2630, c: 2633, h: 2634, l: 2629 }, { o: 2633, c: 2631.5, h: 2635.2, l: 2631 }, { o: 2631.5, c: 2636, h: 2637, l: 2631 },
     { o: 2636, c: 2634.5, h: 2637.5, l: 2633.5 }, { o: 2634.5, c: 2640, h: 2640.8, l: 2634 }, { o: 2640, c: 2642, h: 2643.5, l: 2639 },
     { o: 2642, c: 2638.5, h: 2642.2, l: 2637.8 }, { o: 2638.5, c: 2644.5, h: 2645.5, l: 2638 }, { o: 2644.5, c: 2641.5, h: 2645, l: 2640.5 },
-    { o: 2641.5, c: 2636.8, h: 2642, l: 2636 }, { o: 2636.8, c: 2633, h: 2637.5, l: 2632.5 },
+    { o: 2641.5, c: 2636.5, h: 2642, l: 2635.6 }, { o: 2636.5, c: 2632.4, h: 2637.2, l: 2631.8 },
   ];
   const Y = mkY(2628, 2650), n = candles.length;
   return {
@@ -102,7 +105,7 @@ function buildStructure(): Def {
       { visible: 4, hi: [1, 2, 3], over: [mark(cx(2, n), Y(2637), 'down', 'HH'), mark(cx(3, n), Y(2633.5), 'up', 'HL', GREEN)], en: 'In an uptrend, Gold climbs like stairs: each Higher High (HH) is followed by a Higher Low (HL).', bm: 'Dalam uptrend, Gold naik macam tangga: setiap Higher High (HH) diikuti Higher Low (HL).' },
       { visible: 6, hi: [4], over: [line(Y(2637), { color: GREEN, label: 'BOS · body close above HH' }), mark(cx(5, n), Y(2643.5), 'down', 'new HH')], en: 'A Break of Structure (BOS) is a full candle body closing above the last HH, telling you buyers are still in control.', bm: 'Break of Structure (BOS) ialah badan candle tutup penuh di atas HH terakhir, tanda pembeli masih mengawal pasaran.' },
       { visible: 8, hi: [7], over: [line(Y(2637.8), { color: BLUE, dash: '3 3', label: 'Protected HL' }), line(Y(2643.5), { color: GREEN, label: 'BOS · trend continues' }), mark(cx(7, n), Y(2645.5), 'down', 'HH')], en: 'As long as each pullback holds above the protected HL and bodies keep closing above prior highs, the uptrend continues.', bm: 'Selagi setiap pullback kekal di atas HL yang dilindungi dan badan candle tutup di atas high sebelumnya, uptrend diteruskan.' },
-      { visible: n, hi: [10], over: [line(Y(2637.8), { color: RED }), text(L + 5, TOP + 18, 'CHoCH / MSS · body close below HL', { color: RED, size: 8, weight: 800 })], en: 'When a candle body closes below the protected Higher Low instead, it prints a CHoCH / MSS, the first warning that sellers are taking over.', bm: 'Bila badan candle tutup di bawah Higher Low yang dilindungi, ia cetuskan CHoCH / MSS, amaran awal penjual mula mengambil alih.' },
+      { visible: n, hi: [9, 10], over: [line(Y(2637.8), { color: RED }), text(L + 5, TOP + 18, 'CHoCH / MSS · body close below HL', { color: RED, size: 8, weight: 800 })], en: 'When a candle body closes below the protected Higher Low instead, it prints a CHoCH / MSS, the first warning that sellers are taking over.', bm: 'Bila badan candle tutup di bawah Higher Low yang dilindungi, ia cetuskan CHoCH / MSS, amaran awal penjual mula mengambil alih.' },
     ],
   };
 }
@@ -139,7 +142,7 @@ function buildIfvg(): Def {
       { visible: 3, hi: [0, 1, 2], over: [gap({ fill: RED, stroke: RED, dash: '4 3', op: 0.1, label: 'Bearish FVG', lc: RED })], en: 'A three-candle drop leaves a Bearish FVG, a ceiling where sellers expect price to be pushed back down.', bm: 'Kejatuhan tiga candle meninggalkan Bearish FVG, siling di mana penjual jangkakan harga ditolak turun semula.' },
       { visible: 4, hi: [3], over: [gap({ fill: RED, stroke: RED, dash: '4 3', op: 0.12, label: 'Bearish FVG' }), line(Y(2629.2), { color: BLUE, dash: '3 3', label: 'SSL · Asian low', lc: BLUE }), mark(cx(3, n), Y(2628.5), 'up', 'Sweep SSL', BLUE)], en: 'Price first dips below the obvious low to sweep Sell-Side Liquidity (SSL), trapping late sellers at the bottom.', bm: 'Harga turun bawah low yang jelas dahulu untuk sapu Sell-Side Liquidity (SSL), memerangkap seller lewat di bawah.' },
       { visible: 6, hi: [5], over: [gap({ fill: MINT, stroke: MINT, op: 0.2, label: 'Bullish IFVG · flipped', lc: MINT }), line(Y(2639.5), { color: MINT, dash: '3 3', label: 'Body close above = flip' })], en: 'When a strong candle closes its full body above the bearish gap, the FVG is invalidated and flips into a Bullish IFVG.', bm: 'Bila candle kuat tutup badan penuh di atas gap bearish itu, FVG terbatal dan bertukar menjadi Bullish IFVG.' },
-      { visible: n, hi: [7], over: [gap({ fill: MINT, stroke: MINT, op: 0.13, label: 'Bullish IFVG · support', lx: L + 8, labelY: TOP + 14 }), line(Y(2639.5), { color: MINT, label: 'Entry 2639.5', lx: R - 4, anchor: 'end', labelDy: -12 }), line(Y(2636.2), { color: RED, label: 'SL 2636.2', lc: RED, lx: R - 4, anchor: 'end', labelDy: 12 }), line(Y(2647.5), { color: GREEN, label: 'TP 2647.5', lc: GREEN, labelDy: -12 }), pill(cx(8, n) + 18, Y(2644.5), 'BUY', MINT), mark(cx(7, n), Y(2638), 'up', 'Retest', MINT, -18)], en: 'Price pulls back into the flipped zone for a buy entry, with a stop below the sweep and a target at the next high.', bm: 'Harga pullback ke zon yang bertukar peranan untuk entry buy, dengan SL bawah sweep dan target di high seterusnya.' },
+      { visible: n, hi: [7], over: [gap({ fill: MINT, stroke: MINT, op: 0.13, label: 'Bullish IFVG · support', lx: L + 8, labelY: TOP + 14 }), line(Y(2639.5), { color: MINT, label: 'Entry 2639.5', lx: R - 4, anchor: 'end', labelDy: -12 }), line(Y(2636.2), { color: RED, label: 'SL 2636.2', lc: RED, lx: R - 4, anchor: 'end', labelDy: 12 }), line(Y(2647.5), { color: GREEN, label: 'TP 2647.5', lc: GREEN, labelDy: -12 }), pill(cx(8, n) + 18, Y(2644.5), 'BUY', MINT), mark(cx(7, n), Y(2637), 'up', 'Retest', MINT, -18)], en: 'Price pulls back into the flipped zone for a buy entry, with a stop below the sweep and a target at the next high.', bm: 'Harga pullback ke zon yang bertukar peranan untuk entry buy, dengan SL bawah sweep dan target di high seterusnya.' },
     ],
   };
 }
@@ -155,7 +158,7 @@ function buildMsnr(mode: ModeKey): Def {
   const Y = mkY(2630, 2652), n = candles.length;
   const a = line(Y(2646), { color: AMBER, label: 'A-Level · close 2646', lc: AMBER });
   const v = line(Y(2635), { color: MINT, label: 'V-Level · close 2635' });
-  const ocl = line(Y(2644.15), { color: VIOLET, dash: '3 3', label: 'OCL · close 2644 → open 2644.3', lc: VIOLET });
+  const ocl = line(Y(2644.15), { color: VIOLET, dash: '3 3', label: 'OCL · close 2644 → open 2644.3', lc: VIOLET, labelDy: -12 });
   return {
     domain: [2630, 2652], candles, lineView: mode === 'line', scenes: [
       { visible: 5, hi: [3, 4], over: [a], en: 'An A-Level forms when a bullish candle is followed by a bearish one: draw the line at the bullish candle close, not its wick.', bm: 'A-Level terbentuk bila candle bullish diikuti candle bearish: lukis garisan pada close candle bullish, bukan wick-nya.' },
@@ -293,7 +296,7 @@ function renderOverlay(o: Over, lang: NoteLang) {
       return (
         <g>
           <rect x={o.x} y={o.y} width={o.w} height={o.h} rx={4} fill={o.fill} fillOpacity={o.active ? 0.96 : 0.82} stroke="#0A1522" strokeOpacity={0.75} strokeWidth={1} />
-          {o.label && <text x={o.x + o.w / 2} y={o.y + o.h / 2 + 0.5} textAnchor="middle" fill={o.active ? '#0A1522' : '#F8FAFC'} fontSize={8} fontWeight={800} paintOrder="stroke" stroke="#0A1522" strokeWidth={2} dominantBaseline="middle">{o.label}</text>}
+          {o.label && <text x={o.x + o.w / 2} y={o.y + o.h / 2 + 0.5} textAnchor="middle" fill={o.active ? '#0A1522' : '#F8FAFC'} fontSize={8.5} fontWeight={800} textRendering="geometricPrecision" paintOrder="stroke" stroke="#0A1522" strokeWidth={2} dominantBaseline="middle">{o.label}</text>}
         </g>
       );
     case 'bar':
